@@ -45,8 +45,8 @@ describe("dev slots", () => {
   });
 
   it("give each slot directories of its own in a shared Minekube home", () => {
-    expect(directoriesOf({ root: "/home", slot: 0 })).toEqual({ server: "/home/server", minestom: "/home/minestom", network: "/home/network", proxy: "/home/network/velocity", clients: "/home/clients", api: "/home/api", relay: "/home/relay", instances: "/home/instances", volumes: "/home/volumes" });
-    expect(directoriesOf({ root: "/home", slot: 3 })).toEqual({ server: "/home/server-3", minestom: "/home/minestom-3", network: "/home/network-3", proxy: "/home/network-3/velocity", clients: "/home/clients-3", api: "/home/api-3", relay: "/home/relay-3", instances: "/home/instances-3", volumes: "/home/volumes-3" });
+    expect(directoriesOf({ root: "/home", slot: 0 })).toEqual({ server: "/home/server", minestom: "/home/minestom", network: "/home/network", proxy: "/home/network/velocity", clients: "/home/clients", api: "/home/api", relay: "/home/relay", instances: "/home/instances", volumes: "/home/volumes", profiles: "/home/profiles" });
+    expect(directoriesOf({ root: "/home", slot: 3 })).toEqual({ server: "/home/server-3", minestom: "/home/minestom-3", network: "/home/network-3", proxy: "/home/network-3/velocity", clients: "/home/clients-3", api: "/home/api-3", relay: "/home/relay-3", instances: "/home/instances-3", volumes: "/home/volumes-3", profiles: "/home/profiles-3" });
   });
 
   it("refuse what names no slot before any port is used", () => {

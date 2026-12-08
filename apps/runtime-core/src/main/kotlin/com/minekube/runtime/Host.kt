@@ -161,7 +161,7 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
                 val age = (started - created) / 1_000_000_000
                 if (age < 30) add("revision $age s old")
             }
-            logger.warning("[$id] $label took ${format(millis)} ms on the ${platform.bundleThreadName}${if (facts.isEmpty()) "" else " (${facts.joinToString("; ")})"}")
+            logger.warning("[$id] $label took ${format(millis)} ms on the ${platform.bundleThreadName}${if (facts.isEmpty()) "" else " (${facts.joinToString("; ")})"}; mk profile run shows where the time goes")
         }
         timing.add(millis)
     }

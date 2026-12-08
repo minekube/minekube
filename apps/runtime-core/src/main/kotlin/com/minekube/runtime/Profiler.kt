@@ -37,8 +37,8 @@ class Profiler internal constructor(private val engine: Engine, private val revi
         val maxSize: Long = 64L * 1024 * 1024,
     )
 
-    /** A recording that runs. */
-    data class RecordingState(val configuration: String, val since: Instant, val maxAge: Duration, val maxSize: Long)
+    /** A recording that runs; [boot] when the runtime started it with the server, as a ring that nobody asked to stop. */
+    data class RecordingState(val configuration: String, val since: Instant, val maxAge: Duration, val maxSize: Long, val boot: Boolean)
 
     /** The sampler while it collects. */
     data class SamplerState(val since: Instant, val periodMillis: Long)
@@ -59,7 +59,7 @@ class Profiler internal constructor(private val engine: Engine, private val revi
 
     /** Starts the recording. Fails when one runs. */
     @Synchronized
-    fun startRecording(settings: Settings = Settings()): RecordingState {
+    fun startRecording(settings: Settings = Settings(), boot: Boolean = false): RecordingState {
         check(recording == null) { "A recording runs since ${recordingState?.since}: stop it first" }
         require(settings.maxAge > Duration.ZERO && settings.maxSize > 0) { "The recording's age and size must be positive" }
         val configuration = try {
@@ -85,7 +85,7 @@ class Profiler internal constructor(private val engine: Engine, private val revi
         next.enable("minekube.BundleCallStats").withPeriod(Duration.ofSeconds(1))
         next.start()
         recording = next
-        return RecordingState(settings.configuration, Instant.now(), settings.maxAge, settings.maxSize).also { recordingState = it }
+        return RecordingState(settings.configuration, Instant.now(), settings.maxAge, settings.maxSize, boot).also { recordingState = it }
     }
 
     /** Writes what the recording holds now to a new file, which the caller deletes; the recording goes on. */
@@ -183,7 +183,7 @@ class Profiler internal constructor(private val engine: Engine, private val revi
             when {
                 asked == null || asked.isEmpty() -> {}
                 asked == "ring" -> {
-                    val state = profiler.startRecording()
+                    val state = profiler.startRecording(boot = true)
                     log("Recording the last ${state.maxAge.toMinutes()} minutes (MINEKUBE_PROFILE=ring), up to ${state.maxSize / 1024 / 1024} MB")
                 }
                 else -> log("MINEKUBE_PROFILE=$asked is not known: use ring, or leave it out")

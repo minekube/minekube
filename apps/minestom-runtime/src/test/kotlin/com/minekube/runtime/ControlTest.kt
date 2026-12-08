@@ -101,7 +101,7 @@ class ControlTest {
 
         assertEquals(200, send("POST", "/profile/recording?maxAge=60").statusCode())
         assertEquals(409, send("POST", "/profile/recording").statusCode())
-        assertTrue(String(send("GET", "/profile").body()).contains("\"maxAgeSeconds\":60"))
+        assertTrue(String(send("GET", "/profile").body()).contains("\"maxAgeSeconds\":60,\"maxSize\":67108864,\"boot\":false"))
         val snapshot = send("POST", "/profile/recording/snapshot")
         assertEquals(200, snapshot.statusCode())
         // A JFR file starts with FLR.

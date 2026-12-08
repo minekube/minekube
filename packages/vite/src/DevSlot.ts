@@ -25,6 +25,8 @@ export const addressesOf = (slot: number) => {
     daemon: port(4775),
     /** `mk api`, the Minekube API every command uses unless told another. */
     api: port(4776),
+    /** The dev server's profiler endpoint (the runtime's `Control`), on 127.0.0.1, which only `mk daemon` and its token reach. */
+    control: port(4777),
     /** `mk relay`, where its players join. */
     relay: port(25565),
     /** The iroh relay server inside the local relay, which connectors reach it through. */
@@ -44,12 +46,13 @@ export type DevAddresses = ReturnType<typeof addressesOf>;
 /**
  * The directories of the dev setup in slot `slot` in the Minekube home `root`: the dev server, the Minestom dev server,
  * the dev network (its proxy in `velocity`), the daemon's clients, the state of the local API (`mk api`), the relay of `mk relay` and `mk dev`, and the process host's managed instances
- * (`instances/<network>/<name>`) and their volumes (`volumes/<network>/<volume>`). Past slot 0 each name ends in `-<slot>`, so the setups of two slots
+ * (`instances/<network>/<name>`) and their volumes (`volumes/<network>/<volume>`), and the profiles of the dev server
+ * (`profiles`, with the token of its profiler endpoint). Past slot 0 each name ends in `-<slot>`, so the setups of two slots
  * can share one home and its downloads, never a server.
  */
 export const directoriesOf = ({ root, slot }: { readonly root: string; readonly slot: number }) => {
   const named = (name: string) => `${root}/${slot === 0 ? name : `${name}-${slot}`}`;
-  return { server: named("server"), minestom: named("minestom"), network: named("network"), proxy: `${named("network")}/velocity`, clients: named("clients"), api: named("api"), relay: named("relay"), instances: named("instances"), volumes: named("volumes") };
+  return { server: named("server"), minestom: named("minestom"), network: named("network"), proxy: `${named("network")}/velocity`, clients: named("clients"), api: named("api"), relay: named("relay"), instances: named("instances"), volumes: named("volumes"), profiles: named("profiles") };
 };
 
 export type DevDirectories = ReturnType<typeof directoriesOf>;

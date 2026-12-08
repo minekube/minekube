@@ -93,7 +93,7 @@ internal class Control private constructor(private val profiler: Profiler, priva
     /** What runs now: the recording, the sampler, the revision of each bundle and the thread CPU clock's resolution. */
     private fun status(): String {
         val recording = profiler.recordingState()?.let {
-            "{\"configuration\":${quote(it.configuration)},\"since\":${quote(it.since.toString())},\"maxAgeSeconds\":${it.maxAge.seconds},\"maxSize\":${it.maxSize}}"
+            "{\"configuration\":${quote(it.configuration)},\"since\":${quote(it.since.toString())},\"maxAgeSeconds\":${it.maxAge.seconds},\"maxSize\":${it.maxSize},\"boot\":${it.boot}}"
         } ?: "null"
         val sampler = profiler.samplerState()?.let { "{\"since\":${quote(it.since.toString())},\"periodMillis\":${it.periodMillis}}" } ?: "null"
         val bundles = profiler.bundles().entries.sortedBy { it.key }.joinToString(",") { "${quote(it.key)}:${quote(it.value)}" }

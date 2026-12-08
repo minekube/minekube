@@ -1,12 +1,13 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
 import { Array, Deferred, Effect, Fiber, FileSystem, Layer, Option, Order, Record, Redacted, Schedule, Stream } from "effect";
-import { HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { Api, secretHeader } from "./api.ts";
 import type { LaunchOptions } from "./client.ts";
 import { DaemonSecret, Launcher, routes } from "./daemon.ts";
 import { DownloadFailed } from "./installation.ts";
+import { DevServer } from "./profiles.ts";
 
 /** What the fake launcher was asked to start, in order. */
 const launched: LaunchOptions[] = [];
@@ -15,6 +16,9 @@ const secret = "the-daemon-secret";
 const withSecret = (value: string) => HttpApiClient.make(Api, { transformClient: HttpClient.mapRequest(HttpClientRequest.setHeader(secretHeader, value)) });
 
 const hello = `{"_tag":"Hello","version":2,"host":"native"}`;
+
+/** A slot whose dev server never started: the daemon runs clients, which these tests are about. */
+const noDevServer = (root: string) => Layer.succeed(DevServer, DevServer.of({ control: Effect.succeedNone, profiles: `${root}/profiles` }));
 
 const secrets = (root: string) => Layer.succeed(DaemonSecret, DaemonSecret.of({ secret: Redacted.make(secret), file: `${root}/daemon.secret` }));
 
@@ -43,7 +47,7 @@ const run = <A, E>(f: (api: HttpApiClient.ForApi<typeof Api>, exit: Deferred.Def
     }));
     return yield* Effect.flatMap(HttpApiClient.make(Api), (api) => f(api, exit)).pipe(
       // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test is the entry point; the daemon's layer needs the directory and exit it made above.
-      Effect.provide(HttpRouter.serve(routes.pipe(Layer.provide(launcher), Layer.provide(secrets(root))), { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(BunHttpServer.layerTest))),
+      Effect.provide(HttpRouter.serve(routes.pipe(Layer.provide(launcher), Layer.provide(secrets(root)), Layer.provide(noDevServer(root)), Layer.provide(FetchHttpClient.layer)), { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(BunHttpServer.layerTest))),
     );
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)));
 

@@ -124,4 +124,100 @@ export class Bundles extends HttpApiGroup.make("bundles")
   }))
   .add(HttpApiEndpoint.delete("uninstall", "/clients/:name/bundles/:bundle", { params: { ...name, bundle: BundleId }, error: ClientNotFound })) {}
 
-export class Api extends HttpApi.make("minekube").add(Clients, Bundles) {}
+/** What the runtime of the slot's dev server profiles: its JFR recording and its JS sampler. */
+export const ProfileStatus = Schema.Struct({
+  /** The JFR recording, a ring of the last minutes, while one runs. */
+  recording: Schema.NullOr(Schema.Struct({
+    configuration: Schema.String,
+    since: Schema.String,
+    maxAgeSeconds: Schema.Int,
+    maxSize: Schema.Finite,
+    /** Whether the runtime started it with the server (`profile.ring`, `mk server --profile`): a ring that a stop leaves running. */
+    boot: Schema.Boolean,
+  })),
+  /** The sampler of the bundles' JS, while it collects. */
+  sampler: Schema.NullOr(Schema.Struct({ since: Schema.String, periodMillis: Schema.Int })),
+  /** The revision each bundle runs now, by id: the profile's frames are of these. */
+  bundles: Schema.Record(Schema.String, Schema.String),
+  /** The smallest step of the thread CPU clock, null where the JVM has none. A resolution over 1 ms (under gVisor) says nothing of a call's CPU time. */
+  cpuClockResolutionNanos: Schema.NullOr(Schema.Finite),
+});
+export type ProfileStatus = typeof ProfileStatus.Type;
+
+/** What to start: the JFR recording and the JS sampler, both by default. */
+export const StartProfile = Schema.Struct({
+  jfr: Schema.optional(Schema.Boolean),
+  js: Schema.optional(Schema.Boolean),
+  /** The JFR configuration: `default`, cheap enough to leave on, or `profile`, with more samples. */
+  settings: Schema.optional(Schema.Literals(["default", "profile"])),
+  /** How often the sampler looks at the JS stacks, in milliseconds. 10 by default. */
+  periodMillis: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))),
+});
+export type StartProfile = typeof StartProfile.Type;
+
+export const ProfileId = Schema.String.check(Schema.isPattern(/^[0-9]{8}-[0-9]{6}(-\d+)?$/));
+/** A file of a profile: `recording.jfr` (JDK Mission Control, IntelliJ, `jfr print`), `js.cpuprofile` (Chrome DevTools, speedscope, VS Code) or `bundles.json`. */
+export const ProfileFileName = Schema.Literals(["recording.jfr", "js.cpuprofile", "bundles.json"]);
+
+/** A profile the daemon saved: what a stop or a snapshot gave, in a directory of its own. */
+export const SavedProfile = Schema.Struct({
+  id: ProfileId,
+  /** Its directory on the daemon's machine. */
+  directory: Schema.String,
+  /** The revision of each bundle its frames are of. */
+  bundles: Schema.Record(Schema.String, Schema.String),
+  files: Schema.Array(Schema.Struct({ name: ProfileFileName, bytes: Schema.Int })),
+});
+export type SavedProfile = typeof SavedProfile.Type;
+
+export class NoDevServer extends HttpApiError.Problem<NoDevServer>()("NoDevServer", {
+  type: "https://minekube.com/problems/no-dev-server",
+  status: 404,
+  title: "No dev server of this slot answers the profiler: start it with mk server or mk dev.",
+}, { reason: Schema.String }) {}
+
+export class ProfilerRefused extends HttpApiError.Problem<ProfilerRefused>()("ProfilerRefused", {
+  type: "https://minekube.com/problems/profiler-refused",
+  status: 409,
+  title: "The dev server's runtime refused the request.",
+}, { reason: Schema.String }) {}
+
+export class ProfileNotFound extends HttpApiError.Problem<ProfileNotFound>()("ProfileNotFound", {
+  type: "https://minekube.com/problems/profile-not-found",
+  status: 404,
+  title: "The daemon saved no profile with this id.",
+}, { id: Schema.String }) {}
+
+export class ProfileNeedsSecret extends HttpApiError.Problem<ProfileNeedsSecret>()("ProfileNeedsSecret", {
+  type: "https://minekube.com/problems/profile-needs-secret",
+  status: 403,
+  title: "Only a request with the daemon's secret reaches the dev server's profiler.",
+}, { file: Schema.String }) {}
+
+const profileId = { id: ProfileId };
+
+/**
+ * The profiler of the slot's dev server (`mk server`, `mk dev`): the daemon reaches its runtime's loopback endpoint
+ * with the token only the user's own processes hold, so every request here needs the daemon's secret
+ * (`secretHeader`). `mk profile` calls these and nothing else.
+ */
+export class Profiles extends HttpApiGroup.make("profiles")
+  .add(HttpApiEndpoint.get("status", "/profile", { success: ProfileStatus, error: [NoDevServer, ProfilerRefused, ProfileNeedsSecret] }))
+  .add(HttpApiEndpoint.post("start", "/profile/start", {
+    payload: StartProfile,
+    success: ProfileStatus,
+    error: [NoDevServer, ProfilerRefused, ProfileNeedsSecret],
+  }))
+  .add(HttpApiEndpoint.post("stop", "/profile/stop", { success: SavedProfile, error: [NoDevServer, ProfilerRefused, ProfileNeedsSecret] })
+    .annotate(OpenApi.Description, "Stops the sampler and the recording that run, saves what they hold as a profile, and returns it."))
+  .add(HttpApiEndpoint.post("snapshot", "/profile/snapshot", { success: SavedProfile, error: [NoDevServer, ProfilerRefused, ProfileNeedsSecret] })
+    .annotate(OpenApi.Description, "Saves what the recording holds now, the ring of its last minutes, and what the sampler has, as a profile. Both go on."))
+  .add(HttpApiEndpoint.get("list", "/profile/saved", { success: Schema.Array(SavedProfile), error: ProfileNeedsSecret }))
+  .add(HttpApiEndpoint.get("get", "/profile/saved/:id", { params: profileId, success: SavedProfile, error: [ProfileNotFound, ProfileNeedsSecret] }))
+  .add(HttpApiEndpoint.get("file", "/profile/saved/:id/:file", {
+    params: { ...profileId, file: ProfileFileName },
+    success: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array({ contentType: "application/octet-stream" })),
+    error: [ProfileNotFound, ProfileNeedsSecret],
+  })) {}
+
+export class Api extends HttpApi.make("minekube").add(Clients, Bundles, Profiles) {}

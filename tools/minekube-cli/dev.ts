@@ -238,7 +238,7 @@ const devServer = Effect.fn("devServer")(function* (root: string, eula: boolean,
   const java = yield* javaExecutable(Option.none());
   // Set up here, its steps done before mk dev prints more; then it runs in the background, and says when it stopped.
   const prepared = Effect.gen(function* () {
-    const { run } = platform === "minestom" ? yield* preparedMinestom({ directory, java, join, api, relay: Option.none(), port, project: Option.some(config), loginServer, console: false }) : yield* preparedPaper({ directory, java, eula: true, join, api, relay: Option.none(), port, project: root, loginServer, console: false });
+    const { run } = platform === "minestom" ? yield* preparedMinestom({ directory, java, join, api, relay: Option.none(), port, project: Option.some(config), loginServer, profile: config.profile?.ring === true, console: false }) : yield* preparedPaper({ directory, java, eula: true, join, api, relay: Option.none(), port, project: root, loginServer, profile: config.profile?.ring === true, console: false });
     return { run };
   });
   // Starting from here until it stops, which it says: `watchServers` tells it apart from one not running.

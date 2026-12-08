@@ -3,14 +3,15 @@ import { BunHttpServer } from "@effect/platform-bun";
 import { defaults } from "@minekube/vite/DevSlot";
 import { Array, Cause, Clock, Console, Context, Effect, FiberMap, FileSystem, Layer, Option, Path, PlatformError, Order, Redacted, Schema, Scope, Semaphore, Stream, String, SubscriptionRef } from "effect";
 import { Command, Flag } from "effect/cli";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder, HttpApiScalar } from "effect/http-api";
 import { SecureRandom } from "effect/crypto";
 import { MessageLog } from "effect/ui";
-import { AccountNeedsSecret, Api, type Client, ClientEvent, ClientExists, ClientNotFound, type CreateClient, RunsNoBundles, secretHeader } from "./api.ts";
+import { AccountNeedsSecret, Api, ProfileNeedsSecret, type Client, ClientEvent, ClientExists, ClientNotFound, type CreateClient, RunsNoBundles, secretHeader } from "./api.ts";
 import { isSecret, ownSecret, secretFile } from "./daemon-secret.ts";
 import { clientDirectory, launchClient, type LaunchOptions } from "./client.ts";
 import * as Host from "./host.ts";
+import * as Profiles from "./profiles.ts";
 import { slotDefault } from "./installation.ts";
 import { localApiFlag } from "./apis.ts";
 import { lines, recordings } from "./tail.ts";
@@ -232,6 +233,25 @@ const bundlesGroup = HttpApiBuilder.group(Api, "bundles", (handlers) =>
         }));
   }));
 
+/** The profiler of the slot's dev server: every request needs the daemon's secret, since the daemon holds the token of the server's endpoint. */
+const profilesGroup = HttpApiBuilder.group(Api, "profiles", (handlers) =>
+  Effect.gen(function* () {
+    const { secret, file } = yield* DaemonSecret;
+    const context = yield* Effect.context<Profiles.DevServer | HttpClient.HttpClient | FileSystem.FileSystem | Path.Path>();
+    const allowed = <A, E>(
+      request: HttpServerRequest.HttpServerRequest,
+      effect: Effect.Effect<A, E, Profiles.DevServer | HttpClient.HttpClient | FileSystem.FileSystem | Path.Path>,
+    ) => isSecret({ given: request.headers[secretHeader], secret }) ? Effect.provide(effect, context) : Effect.fail(ProfileNeedsSecret.make({ file }));
+    return handlers
+      .handle("status", ({ request }) => allowed(request, Profiles.status))
+      .handle("start", ({ payload, request }) => allowed(request, Profiles.start(payload)))
+      .handle("stop", ({ request }) => allowed(request, Profiles.stop()))
+      .handle("snapshot", ({ request }) => allowed(request, Profiles.snapshot()))
+      .handle("list", ({ request }) => allowed(request, Profiles.list()))
+      .handle("get", ({ params, request }) => allowed(request, Profiles.describe(params.id)))
+      .handle("file", ({ params, request }) => allowed(request, Profiles.file(params.id, params.file)));
+  }));
+
 const loopbackNames = ["127.0.0.1", "localhost", "[::1]"];
 
 /**
@@ -248,7 +268,7 @@ const loopbackOnly = HttpRouter.middleware((app) =>
 
 /** The daemon's routes for any `Launcher`: the API, its OpenAPI document at `/openapi.json`, and a reference page at `/docs`. */
 export const routes = Layer.mergeAll(HttpApiBuilder.layer(Api, { openapiPath: "/openapi.json" }), HttpApiScalar.layer(Api, { path: "/docs" }), loopbackOnly).pipe(
-  Layer.provide([clientsGroup, bundlesGroup]),
+  Layer.provide([clientsGroup, bundlesGroup, profilesGroup]),
   Layer.provide(clientsLayer),
 );
 
@@ -259,7 +279,8 @@ export const secretLayer = Layer.effect(DaemonSecret, Effect.gen(function* () {
 })).pipe(Layer.provide(SecureRandom.layerWebCrypto));
 
 /** The daemon's routes, starting Minecraft clients. */
-export const layer = (options: DaemonOptions = {}) => routes.pipe(Layer.provide(minecraft(options)), Layer.provide(secretLayer));
+export const layer = (options: DaemonOptions = {}) =>
+  routes.pipe(Layer.provide(minecraft(options)), Layer.provide(secretLayer), Layer.provide(Profiles.devServer), Layer.provide(FetchHttpClient.layer));
 
 export const daemonCommand = Command.make("daemon", {
   port: Flag.Int("port").pipe(
