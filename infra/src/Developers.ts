@@ -13,7 +13,7 @@ const placement = (stage: string) => {
 
 /**
  * developers.minekube.com, the archived host external links still point at: the Connect download redirects to the
- * latest Spigot jar, every other path to minekube.com (`apps/website/worker/Developers.ts`). `website.run.ts` deploys
+ * latest Spigot jar, every other path to minekube.com (`apps/platform/website/worker/Developers.ts`). `website.run.ts` deploys
  * it with the site.
  */
 export default class DevelopersWorker extends Cloudflare.Worker<DevelopersWorker>()(

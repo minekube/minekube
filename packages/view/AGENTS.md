@@ -1,9 +1,0 @@
-# @minekube/view
-
-Minecraft in the browser, built so a Minecraft update costs nothing to maintain. Why and where it goes: `docs/live-view.md`.
-
-- The browser reads everything the assets hold from Mojang's client JAR at runtime (`Mojang.download`, checked by SHA-1, kept in Cache Storage; `Zip`, `Assets`, `BlockState`, `Model`): never add block lists, render types, tint tables or anything else per version. What only the game code knows (tints, biomes, block state ids) comes from a real client in the world stream.
-- Baking follows the client classes each module names. After a version change run `test/models.e2e.ts`: the oracle bundle (`test/oracle/blocks.ts`) writes the client's own baked quads for every block state, and the test names each state that bakes differently. Positions and facing follow JOML's float steps, because faces turned by 22.5 or 45 degrees otherwise tip to another direction and brightness.
-- The renderer ports the client's own shaders from the JAR (`terrain.*`, `fog.glsl`, `sample_lightmap.glsl`, `texture_sampling.glsl`), with reversed depth like the client. `test/scene.e2e.ts` places blocks over RCON, has a client screenshot them (`test/oracle/scene.ts`), draws the same frame in headless Chrome and compares pixels; `.dev/view/scene-diff.png` shows client, browser and difference.
-- The world stream (`src/World.ts`) comes from the camera bundle (`camera/camera.ts`) in a real client, which reports per block which faces show, light, tints and offsets, re-sending every section the client marks to draw again (`ClientHost.onSectionsChanged`); the daemon serves it at `GET /clients/:name/world`, and `world.e2e.ts` checks it end to end. `Terrain` meshes it like `ModelBlockRenderer` with `Lighter`, a port of `BlockModelLighter`; `terrain.e2e.ts` compares a build on the launcher world with the client's screenshot (`.dev/view/terrain-diff.png`).
-- `/watch?client=<name>` in `apps/web` shows a running client live.

@@ -13,63 +13,36 @@ The Worker knows which server calls it from the server's [instance token](https:
 | `worker/index.ts` | The Worker: checks the token, hands the connection to the Durable Object |
 | `worker/Caller.ts` | Verifies an instance token with [jose](https://github.com/panva/jose) |
 | `worker/Friends.ts` | The backend in the Durable Object: friendships in its storage, who is online in memory |
-| `vite.config.ts` | `cloudflare()` and `minekube()` side by side: the Worker, its Durable Object and its variables in `cloudflare({ config })`, the bundle in `minekube()`. There is no wrangler file. |
+| `alchemy.run.ts` | The stack: the network, the Worker (`main`) with its Durable Object and variables, and the lobby bundle (`entry`, Paper 26.3) on the network's servers. There is no wrangler file and no vite.config.ts. |
 
 ## Run it on your machine
 
 You need the Minekube CLI (`mk`) and Java, as for any Minekube project. Three terminals, from this folder:
 
 ```sh
-mk api          # the Minekube API on your machine, http://localhost:4776
-mk server            # the dev server; dev.join in vite.config.ts puts it into the network "friends"
-bun run dev          # vite dev: the Worker on http://localhost:8787 in workerd, the bundle onto the dev server
+mk api               # the Minekube API on your machine, http://localhost:4776
+mk server --join friends   # the dev server, in the network "friends"
+bun run dev          # alchemy dev: the Worker on http://localhost:8787 in workerd, each save of the bundle to the network
 ```
 
-`bun run dev` runs `vite dev` with Node: Cloudflare's plugin cannot start `workerd` from Bun. `mk dev .` builds and installs the bundle too, but without the Worker.
+`alchemy dev` runs the stack in `alchemy.run.ts`: the network `friends`, the Worker with its Durable Object, and the lobby bundle, which it builds with Vite on every save and publishes to the network as a version, so the dev server swaps it in. A save in `worker/` reloads the Worker.
 
 Join the dev server with two accounts (it is in online mode while it is in a network), and `/friend add` one from the other. `bun test` runs the rules, the backend and the token checks without any server.
 
-In development the bundle connects to `http://localhost:8787` and the Worker trusts the issuer of the network `friends` at the local Minekube API, `http://localhost:4776/n/friends`.
+In development the bundle connects to `http://localhost:8787` and the Worker trusts the issuer of the network `friends` at the local Minekube API, `http://localhost:4776/n/friends`. Another port or network: `FRIENDS_BACKEND=http://localhost:9000 FRIENDS_NETWORK=play bun run dev`.
 
 ## Deploy it to your own Cloudflare account
 
 The Worker runs on your account; Minekube has no part in it. The Worker fetches your network's public keys from the Minekube API, so the network has to be on an API the Worker can reach, such as Minekube's or one you host.
 
-1. **Point the project at your Minekube API.** Add `api` to `project` in `vite.config.ts` (or set `MINEKUBE_API`): Minekube's, `https://api.minekube.com`, or your own. Add a target for the lobby bundle too:
+```sh
+MINEKUBE_API=https://api.example.com \
+FRIENDS_BACKEND=https://friends.<your-subdomain>.workers.dev \
+FRIENDS_NETWORK=my-network \
+bun run deploy       # alchemy deploy: the Worker on your Cloudflare login, the bundle as a version of the network
+```
 
-   ```ts
-   const project = {
-     bundles: { friends: { platform: "paper", entry: "src/game.ts" } },
-     api: "https://api.example.com",
-     targets: { prod: { network: "my-network", selector: "stage=lobby" } },
-     dev: { join: "friends" },
-   } satisfies Options;
-   ```
-
-2. **Say where the Worker will be.** Create `.env.production` (it stays out of git):
-
-   ```sh
-   FRIENDS_BACKEND=https://friends.<your-subdomain>.workers.dev
-   FRIENDS_NETWORK=my-network
-   ```
-
-   `FRIENDS_BACKEND` is the Worker's URL: the bundle connects there, and the Worker accepts only tokens made for it. `FRIENDS_NETWORK` is the network whose servers may call it. `vite build` stops until both are set.
-
-3. **Build and deploy the Worker** with your own Cloudflare login:
-
-   ```sh
-   bun run build                # vite build: dist/friends.js, dist/minekube.json, dist/friends/ with the wrangler.json it wrote
-   bunx wrangler login
-   bunx wrangler deploy         # deploys dist/friends/, the Worker with its Durable Object
-   ```
-
-   If Cloudflare gives the Worker another URL than you wrote in `.env.production`, fix `FRIENDS_BACKEND` and run both commands again.
-
-4. **Roll out the lobby bundle** to your network's lobbies:
-
-   ```sh
-   mk deploy prod
-   ```
+`FRIENDS_BACKEND` is the Worker's URL: the bundle connects there, and the Worker accepts only tokens made for it. Alchemy knows a Worker's URL only once it exists: if Cloudflare gives it another one, deploy again with that. `alchemy plan` shows what a deploy would change first; `bun run destroy` removes the Worker and ends the bundle's deployment.
 
 Each lobby server connects to the Worker when the bundle starts, and again with a new token whenever the connection drops. It offers the token as the WebSocket's second protocol (`friends, <token>`), so it stays out of URLs and logs. The Worker closes a connection when its token runs out, at most 5 minutes after it was made, and takes the players that connection announced offline with it; a player a newer connection announced stays online. So a minute before the token runs out, the lobby opens a new connection with a new token, announces the players on it there (`Joined`), and only then closes the old one: the players never show as offline. It announces them on every connection, also when one dropped and it connected again.
 

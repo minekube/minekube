@@ -287,7 +287,7 @@ Jeder Schritt ist einzeln mergebar und getestet.
 - Ein Worker als Mitglied eines Networks ([backends.md](backends.md)) für Cron und externe Matchmaker.
 - Eine Freigabe, die einschränkt, welche Mitglieder `ensure` aufrufen dürfen.
 - Den Input in der API gegen ein JSON Schema der Art prüfen, für Hilfe in `mk instances ensure`.
-- Der Hub auf Cloud Games, nach dem Start. Heute ist nur sein Spiel ein Network wie jedes andere (`mk deploy`); seinen Server legt `infra/src/Hub.ts` als eigenes Deployment an, ohne gVisor und Kontingent. Damit er als feste Instanz in `apps/hub/vite.config.ts` läuft, fehlen, jeweils allgemein:
+- Der Hub auf Cloud Games, nach dem Start. Heute ist nur sein Spiel ein Network wie jedes andere (`mk deploy`); seinen Server legt `infra/src/Hub.ts` als eigenes Deployment an, ohne gVisor und Kontingent. Damit er als feste Instanz in `apps/networks/hub/vite.config.ts` läuft, fehlen, jeweils allgemein:
   - die Rolle Login-Server für ein Network, die ein Admin vergibt und mit der seine Instanzen sich mit ihrem Schlüssel ausweisen, statt dem Service-Account des Deployments [R];
   - eine Instanz, die immer läuft und nach einem Absturz neu startet, soweit der Grant es erlaubt;
   - ein Grant eines Admins für `play`, in Alchemy deklariert, den das Abschalten ungenutzter freier Networks nie trifft;

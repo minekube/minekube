@@ -1,8 +1,0 @@
-/node_modules/
-/build/
-/dist/
-/coverage/
-/.minekube/
-# The platform types `mk types` generates for the versions vite.config.ts names; only the package stubs are the project's.
-/types/*/*
-!/types/*/package.json

@@ -29,16 +29,16 @@ const placement = (stage: string) => {
 };
 
 /**
- * minekube.com: the site Astro builds into `apps/website/dist`, served by Cloudflare's assets with this Worker in
+ * minekube.com: the site Astro builds into `apps/platform/website/dist`, served by Cloudflare's assets with this Worker in
  * front of every request. The Worker's answers (redirects, the old host, canonical .html URLs, content types, the
- * branded 404) are the site's own, in `apps/website/worker/Website.ts`; `website.run.ts` deploys it per stage.
+ * branded 404) are the site's own, in `apps/platform/website/worker/Website.ts`; `website.run.ts` deploys it per stage.
  */
 export default class WebsiteWorker extends Cloudflare.Worker<WebsiteWorker>()(
   "Website",
   Effect.gen(function* () {
     const stage = yield* Stage;
     const place = placement(stage);
-    if (place === undefined) return yield* Effect.die(`No stage "${stage}" for the website: deploy staging or prod. Locally, bun run dev in apps/website.`);
+    if (place === undefined) return yield* Effect.die(`No stage "${stage}" for the website: deploy staging or prod. Locally, bun run dev in apps/platform/website.`);
     return {
       main: import.meta.url,
       ...place,
@@ -48,7 +48,7 @@ export default class WebsiteWorker extends Cloudflare.Worker<WebsiteWorker>()(
       // The account makes Workers private to the team; the site is for everyone.
       access: { policies: [{ decision: "bypass", include: ["everyone"] }] },
       // `bun run website:*` builds the site for the stage first (WEBSITE_STAGE decides the analytics).
-      assets: { directory: "../apps/website/dist", runWorkerFirst: true },
+      assets: { directory: "../apps/platform/website/dist", runWorkerFirst: true },
     };
   }),
   Effect.gen(function* () {

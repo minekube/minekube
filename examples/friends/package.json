@@ -4,22 +4,22 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "vite dev",
-    "build": "vite build",
+    "dev": "alchemy dev",
+    "deploy": "alchemy deploy",
+    "destroy": "alchemy destroy",
     "test": "bun test"
   },
   "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@minekube/alchemy": "workspace:*",
     "@minekube/paper": "workspace:*",
     "@minekube/paper-types": "workspace:*",
+    "alchemy": "catalog:",
     "effect": "catalog:",
     "jose": "6.2.19"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.70.2",
     "@cloudflare/workers-types": "5.20261201.1",
-    "@minekube/cli": "workspace:*",
-    "@minekube/vite": "workspace:*",
-    "vite": "catalog:",
-    "wrangler": "4.170.0"
+    "vite": "catalog:"
   }
 }

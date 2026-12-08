@@ -1,0 +1,11 @@
+{
+  "name": "@minekube/oxlint",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "description": "Minekube's Oxlint rules, which every project's .oxlintrc.json loads: how a bundle reaches host classes on GraalJS (Java.type at module top level, no package chains as values).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js"
+  }
+}

@@ -68,7 +68,7 @@ Wie `@cloudflare/vite-plugin` und Wrangler teilen sich das Vite-Plugin und `mk` 
 
 - **Vite 8 mit Rolldown** baut die Bundles (gebaut am 6. Dezember, vorher `Bun.build`): IIFE-Bundles für GraalJS, jedes Bundle in einer eigenen Umgebung der Environment API, weil Rolldown IIFE nur für einen Einstieg schreibt, so wie jeder Worker im Cloudflare-Plugin seine eigene Umgebung hat. Der Einstieg ist ein virtuelles Modul: Prelude der Plattform, dann der Default-Export des Einstiegs als `globalThis.minekubeBundle`. Der Launcher wird so 670 kB groß statt 769 kB mit `Bun.build` (Vite lässt die JSDoc-Kommentare der Quellen weg, und `vite build` nimmt die `production`-Exporte), in rund 60 ms. `vite build` nimmt die `production`-Exporte der Pakete, `vite dev` und `mk dev` die `development`-Exporte, nach dem Modus von Vite statt nach `NODE_ENV`, damit beide Wege dasselbe Bundle bauen. Die e2e-Tests der Runtimes laufen auf echten Bundles und sichern, dass GraalJS die Ausgabe genauso ausführt.
 - **`mk` lädt den Kern aus dem Projekt** (`@minekube/vite/core`), so baut immer das Vite des Projekts. Die CLI selbst bündelt kein Vite; sie ruft den Kern über Promises auf und prüft, was zurückkommt, mit Schemas.
-- **Bun bleibt** Runtime, Paketmanager und Testläufer. Vite läuft unter Bun (`bun --bun vite`; `apps/web` baut so in 0,26 s, Vite meldet Bun als Runtime).
+- **Bun bleibt** Runtime, Paketmanager und Testläufer. Vite läuft unter Bun (`bun --bun vite`; `apps/platform/web` baut so in 0,26 s, Vite meldet Bun als Runtime).
 - **Später Vite+:** Lint und Tests in derselben Datei, sobald `vp lint` die `effecttsgo`-Regeln lädt. Die Lint-Konfiguration bleibt bis dahin die eine `.oxlintrc.json`, die `mk init` jedem Projekt mitgibt.
 
 ## Lokal entwickeln
@@ -81,7 +81,7 @@ Echtes HMR über den Module Runner von Vite in GraalJS ist ein späterer Schritt
 
 ### Mehrere Dev-Instanzen: Namen statt Ports
 
-*Entschieden am 6. Dezember, gebaut nach dem Vite-Plugin.* Heute haben Dev-Server (25569), Minekube API (4776), Relay (25577) und Devtools (4774) feste Ports; bis dahin verschiebt `MINEKUBE_DEV_SLOT=N` sie alle um N×100, an einer Stelle (`packages/vite/src/DevSlot.ts`), die dieser Plan ersetzt. Zwei Checkouts oder Worktrees kommen sich in die Quere, und Tests setzen Ports voraus. Stattdessen:
+*Entschieden am 6. Dezember, gebaut nach dem Vite-Plugin.* Heute haben Dev-Server (25569), Minekube API (4776), Relay (25577) und Devtools (4774) feste Ports; bis dahin verschiebt `MINEKUBE_DEV_SLOT=N` sie alle um N×100, an einer Stelle (`packages/sdk/alchemy/src/DevSlot.ts`), die dieser Plan ersetzt. Zwei Checkouts oder Worktrees kommen sich in die Quere, und Tests setzen Ports voraus. Stattdessen:
 
 - **Jeder Checkout ist eine Dev-Instanz mit Namen,** `dev.name` in der Konfiguration, Standard ist der Name des Ordners.
 - **Projekt und Instanz liegen getrennt.** Das Projekt liegt, wo der Entwickler es hinlegt, wie jedes Git-Repo. Was die Instanz zur Laufzeit hat (Server mit Welt, Clients, lokale Minekube API und Relay), liegt im Minekube-Home unter `instances/<name>/`: `~/.minekube` (oder `MINEKUBE_HOME`), in einem Minekube-Checkout `.dev`. Java, Downloads und Sitzungen teilen sich alle Instanzen. Die CLI listet die Instanzen und setzt eine zurück; die Befehlsnamen stehen noch aus (`mk instances` ist schon die Liste der Server eines Netzwerks).
@@ -163,7 +163,7 @@ Wie Namen, IPs und Relays zusammenhängen, steht in [network.md](network.md#name
 
 ### Der Eingang: ein Selektor statt eines festen Labels
 
-*Entschieden am 6. Dezember, noch nicht gebaut.* Heute landet ein Spieler, der die Adresse eines Netzwerks eintippt, auf einer Instanz mit dem fest eingebauten Label `minekube.com/entry=true` (`apps/api/src/Instances.ts`). Das ist eine Vorgabe von uns. Stattdessen hat jedes Netzwerk **Routen**: Hostname zu Selektor, und der Eingang ist die Route der blanken Adresse.
+*Entschieden am 6. Dezember, noch nicht gebaut.* Heute landet ein Spieler, der die Adresse eines Netzwerks eintippt, auf einer Instanz mit dem fest eingebauten Label `minekube.com/entry=true` (`apps/platform/api/src/Instances.ts`). Das ist eine Vorgabe von uns. Stattdessen hat jedes Netzwerk **Routen**: Hostname zu Selektor, und der Eingang ist die Route der blanken Adresse.
 
 ```ts
 minekube({
@@ -204,7 +204,7 @@ Native Teile (CLI, Runtime-JARs, Connector) wechseln selten und kommen aus signi
 ## Reihenfolge
 
 1. **Eine Zuweisung entfernen** (heute `mk undeploy`): gebaut am 6. Dezember, mit Integrationstest gegen die lokale Minekube API. Der Endpoint geht in einem zweiten Deploy live, weil Durable Objects bis zu 5 Minuten alten Code behalten.
-2. **Konfiguration, Vite-Plugin und gemeinsamer Kern;** `mk build`, `mk deploy`, `mk versions`, `mk deployments`, `mk rollback`, `mk undeploy` ersetzen die alten Befehle. Template, Beispiele, `apps/hub` und Docs im selben Umbau. Gebaut am 6. Dezember, dazu `registry` und `dev.join` in der Konfiguration und `--message` und `--tag` aus Schritt 5.
+2. **Konfiguration, Vite-Plugin und gemeinsamer Kern;** `mk build`, `mk deploy`, `mk versions`, `mk deployments`, `mk rollback`, `mk undeploy` ersetzen die alten Befehle. Template, Beispiele, `apps/networks/hub` und Docs im selben Umbau. Gebaut am 6. Dezember, dazu `registry` und `dev.join` in der Konfiguration und `--message` und `--tag` aus Schritt 5.
 3. **`Paper.holdUpdates` und `Paper.updatePending`** in Runtime und SDK, `--deadline`.
 4. **Stand vom Connector an die Registry,** das Label `minekube.com/update`, Fortschritt in `mk deployments list`.
 5. **Wellen** mit `--batch` und Anhalten bei Fehlern; Aufbewahrung der letzten 100 Versionen. (`--message` und `--tag` kamen mit Schritt 2.)

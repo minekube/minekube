@@ -4,7 +4,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { Stream } from "./Stream.ts";
 
 /**
- * The web app (`apps/web`, built into `dist`) and the world streams behind it. Cloudflare serves
+ * The web app (`apps/platform/web`, built into `dist`) and the world streams behind it. Cloudflare serves
  * the app's files; this Worker answers `/streams/<id>` (a viewer's WebSocket) and
  * `/streams/<id>/publish` (the publisher's, with the key in `Authorization: Bearer <key>`).
  */
@@ -16,7 +16,7 @@ export default class Web extends Cloudflare.Worker<Web>()(
     domain: "games.minekube.com",
     workersDev: false,
     assets: {
-      directory: "../apps/web/dist",
+      directory: "../apps/platform/web/dist",
       runWorkerFirst: ["/streams/*"],
       notFoundHandling: "single-page-application",
     },

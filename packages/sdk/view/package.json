@@ -1,0 +1,27 @@
+{
+  "name": "@minekube/view",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "description": "Minecraft worlds in the browser: the real block models and textures, fetched from Mojang by the browser itself, and the renderer for the world stream.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./Mesher": "./src/Mesher.ts",
+    "./Snapshot": "./src/Snapshot.ts"
+  },
+  "dependencies": {
+    "@vgpu/wgsl": "0.6.0",
+    "effect": "catalog:",
+    "vgpu": "0.6.0"
+  },
+  "devDependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@minekube/alchemy": "workspace:*",
+    "@minekube/cli": "workspace:*",
+    "@minekube/client": "workspace:*",
+    "@minekube/minecraft-types": "workspace:*",
+    "@webgpu/types": "0.1.74",
+    "playwright-core": "1.65.2"
+  }
+}

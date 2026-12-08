@@ -11,7 +11,7 @@
 #   windows  the CLI, its installers, the packages it bundles and their dependencies: the `windows` job runs
 #   ships    anything a release is built from: all of `code` but the hub, the web app, the website, infra, examples
 #
-# Markdown under tools/minekube-cli/template and packages ships (in `mk init`'s projects and the SDK tarballs). A path
+# Markdown under apps/cli/template and packages ships (in `mk init`'s projects and the SDK tarballs). A path
 # no rule names counts as code that ships, so a new folder is checked and released until a rule says otherwise.
 set -euo pipefail
 
@@ -30,16 +30,16 @@ grep -qE '^\.github/(workflows/(ci|natives)\.yml|changes\.sh)$' <<<"$files" && e
 # Nothing but the website job (which always runs) checks these. The website's code that code elsewhere imports is not
 # among them: infra deploys its Worker (worker/, which reads src/redirects.ts), and the installer tests render
 # src/installers.ts.
-imported='^apps/website/(worker/|src/(redirects|installers)\.ts$|package\.json$)'
-quiet='^(apps/website/|docs/|\.agents/|\.claude/|\.mcp\.json$|\.github/workflows/(matrix|relay-image)\.yml$)'
+imported='^apps/platform/website/(worker/|src/(redirects|installers)\.ts$|package\.json$)'
+quiet='^(apps/platform/website/|docs/|\.agents/|\.claude/|\.mcp\.json$|\.github/workflows/(matrix|relay-image)\.yml$)'
 markdown='\.mdx?$'
-shipped_markdown='^(tools/minekube-cli/template/|packages/)'
+shipped_markdown='^(apps/cli/template/|packages/)'
 # Checked, but in no release: deployed by infra (the hub, the website), or only in this repository.
 unshipped='^(apps/(hub|web|website)/|infra/|examples/)'
-rust='^(Cargo\.(toml|lock)$|rustfmt\.toml$|\.cargo/|packages/(connect-wire|connector)/|apps/relay/)'
+rust='^(Cargo\.(toml|lock)$|rustfmt\.toml$|\.cargo/|packages/connect/|apps/platform/relay/)'
 jvm='^apps/(paper-runtime|velocity-runtime|minestom-runtime|fabric-runtime|runtime-core)/'
 gradle='^apps/(paper-runtime|velocity-runtime|minestom-runtime|fabric-runtime|runtime-core)/([^/]+\.gradle\.kts|gradle\.properties|gradle/)'
-windows='^(apps/website/src/installers\.ts$|tools/minekube-cli/|packages/|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig[^/]*\.json$|\.gitattributes$)'
+windows='^(apps/platform/website/src/installers\.ts$|apps/cli/|packages/|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig[^/]*\.json$|\.gitattributes$)'
 
 code=false jvm_changed=false gradle_changed=false windows_changed=false ships=false
 while IFS= read -r file; do

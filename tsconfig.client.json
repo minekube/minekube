@@ -1,10 +1,10 @@
 {
   "extends": "./tsconfig.json",
   "include": [
-    "packages/client/src/**/*.ts",
+    "packages/sdk/client/src/**/*.ts",
     "examples/*/client/**/*.ts",
-    "apps/*/test/*/client/**/*.ts",
-    "packages/view/test/oracle/**/*.ts", "packages/view/camera/**/*.ts"
+    "apps/*/*/test/*/client/**/*.ts",
+    "packages/sdk/view/test/oracle/**/*.ts", "packages/sdk/view/camera/**/*.ts"
   ],
   "exclude": []
 }

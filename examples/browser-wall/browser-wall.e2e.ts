@@ -8,7 +8,7 @@
 // what the game made of each press. Run with `bun run test:e2e`. Local only.
 import { BunServices } from "@effect/platform-bun";
 import { defaultServer } from "@minekube/cli/dev";
-import { devAddresses } from "@minekube/vite/DevSlot";
+import { devAddresses } from "@minekube/alchemy/DevSlot";
 import { expect, test } from "bun:test";
 import { Array, Clock, Effect, Layer, Option, Path } from "effect";
 import { changed, daemon, page, players, recordedSince, toolbarOf } from "./players.ts";

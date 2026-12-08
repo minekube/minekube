@@ -61,7 +61,7 @@ jobs:
           echo "Changes since ${base:-the beginning}:"
           .github/changes.sh "$base" HEAD | tee -a "$GITHUB_OUTPUT"
       - id: natives
-        run: echo "key=natives-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/**', 'packages/connect-wire/**', 'packages/connector/**', 'apps/relay/**', '.github/workflows/natives.yml') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=natives-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/**', 'packages/connect/connect-wire/**', 'packages/connect/connector/**', 'apps/platform/relay/**', '.github/workflows/natives.yml') }}" >> "$GITHUB_OUTPUT"
       # `distribution` saves them under this key once all five are built, and restores them from it.
       - id: natives-cached
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -82,17 +82,17 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      # The content collection types (apps/website/.astro), which its pages and plugins are checked against.
-      - run: bun run --cwd apps/website sync
+      # The content collection types (apps/platform/website/.astro), which its pages and plugins are checked against.
+      - run: bun run --cwd apps/platform/website sync
       - run: bun run check:website
       - run: bun run build
       # Against the site the build just wrote: docs contracts, links and anchors through the Worker's routing, the
       # search crawler's records, and the changelog layout in Chrome.
       - run: bun run check:docs && bun run check:links && bun run check:crawler-records && bun run check:changelog-layout
-        working-directory: apps/website
+        working-directory: apps/platform/website
       - name: The CLI reference is the CLI's
-        run: bun tools/minekube-cli/reference.ts && git diff --exit-code apps/website/src/content/docs/cli/index.mdx
-      - run: bun test ./tools/agent-guidance.test.ts ./apps/website
+        run: bun apps/cli/reference.ts && git diff --exit-code apps/platform/website/src/content/docs/cli/index.mdx
+      - run: bun test ./tools/agent-guidance.test.ts ./apps/platform/website
 
   check:
     needs: changes
@@ -131,28 +131,28 @@ jobs:
       # The platforms' types are generated from their jars, never committed; everything below checks against them.
       # The runtimes' tests, which load nothing but their Kotlin, the connector and the relay, only when those changed.
       - run: ./gradlew jar generateTypes
-        working-directory: apps/paper-runtime
+        working-directory: apps/runtimes/paper
       - run: ./gradlew build generateTypes
-        working-directory: apps/fabric-runtime
+        working-directory: apps/runtimes/fabric
       - run: ./gradlew jar ${{ needs.changes.outputs.jvm == 'true' && 'test' || '' }} generateTypes
-        working-directory: apps/velocity-runtime
+        working-directory: apps/runtimes/velocity
       - run: ./gradlew jar ${{ needs.changes.outputs.jvm == 'true' && 'test' || '' }} generateTypes
-        working-directory: apps/minestom-runtime
-      # The website's content collection types (apps/website/.astro), which `bun run check` checks its code against.
-      - run: bun run --cwd apps/website sync
+        working-directory: apps/runtimes/minestom
+      # The website's content collection types (apps/platform/website/.astro), which `bun run check` checks its code against.
+      - run: bun run --cwd apps/platform/website sync
       - run: bun run check
       - run: cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings
       - run: bun run test
       - name: A new game project checks and tests
         run: |
-          bun tools/minekube-cli/cli.ts init "$RUNNER_TEMP/game"
+          bun apps/cli/cli.ts init "$RUNNER_TEMP/game"
           cd "$RUNNER_TEMP/game" && bun run check && bun test
       - name: A new project with a game and a proxy bundle checks and tests
         run: |
-          bun tools/minekube-cli/cli.ts init --game --proxy "$RUNNER_TEMP/both"
+          bun apps/cli/cli.ts init --game --proxy "$RUNNER_TEMP/both"
           cd "$RUNNER_TEMP/both" && bun run check && bun test
-      - run: bun packages/network/scripts/registry-schema.ts
-      - run: git diff --exit-code packages/connect-wire/registry.schema.json apps/paper-runtime/src/main/resources apps/fabric-runtime/src/main/resources apps/velocity-runtime/src/main/resources apps/minestom-runtime/src/main/resources
+      - run: bun packages/platform/network/scripts/registry-schema.ts
+      - run: git diff --exit-code packages/connect/connect-wire/registry.schema.json apps/runtimes/paper/src/main/resources apps/runtimes/fabric/src/main/resources apps/runtimes/velocity/src/main/resources apps/runtimes/minestom/src/main/resources
 
   # setup-gradle keeps every Gradle home and every set of dependencies it saved, though jobs restore only the newest
   # (the entries its home names). Once `check` saved a new one, the Gradle entries nothing used since it started are
@@ -190,7 +190,7 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - run: bun test ./tools/minekube-cli/completions.test.ts ./tools/minekube-cli/start.test.ts ./tools/minekube-cli/line-endings.test.ts ./tools/minekube-cli/stop.test.ts ./tools/minekube-cli/links.test.ts ./tools/minekube-cli/install.test.ts ./tools/minekube-cli/init.test.ts
+      - run: bun test ./apps/cli/completions.test.ts ./apps/cli/start.test.ts ./apps/cli/line-endings.test.ts ./apps/cli/stop.test.ts ./apps/cli/links.test.ts ./apps/cli/install.test.ts ./apps/cli/init.test.ts
       - name: Tab completion in PowerShell 7 and Windows PowerShell
         shell: pwsh
         run: |
@@ -282,7 +282,7 @@ jobs:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       # The CLI of a release talks to Minekube's API by default; a fork builds with its own --api.
-      - run: bun tools/minekube-cli/release.ts dist --natives "$RUNNER_TEMP/natives" --relays "$RUNNER_TEMP/relays" --api https://api.minekube.com --named-api prod=https://api.minekube.com --named-api minekube=https://api.minekube.com --named-api staging=https://api.staging.minekube.com ${{ github.event_name == 'push' && '--dist https://github.com/minekube/minekube/releases/download' || '' }}
+      - run: bun apps/cli/release.ts dist --natives "$RUNNER_TEMP/natives" --relays "$RUNNER_TEMP/relays" --api https://api.minekube.com --named-api prod=https://api.minekube.com --named-api minekube=https://api.minekube.com --named-api staging=https://api.staging.minekube.com ${{ github.event_name == 'push' && '--dist https://github.com/minekube/minekube/releases/download' || '' }}
       - name: Every platform is in the server runtimes' jars
         run: |
           for jar in dist/*/minekube-paper-runtime.jar dist/*/minekube-velocity-runtime.jar dist/*/minekube-minestom-runtime.jar; do
@@ -343,9 +343,9 @@ jobs:
               fi
             done | jq -sc .
           }
-          paper=$(changed paper minekube-paper-runtime.jar apps/paper-runtime/versions.json apps/paper-runtime/Dockerfile)
-          minestom=$(changed minestom minekube-minestom-runtime.jar apps/minestom-runtime/versions.json apps/minestom-runtime/Dockerfile \
-            apps/minestom-runtime/build.gradle.kts apps/minestom-runtime/settings.gradle.kts apps/minestom-runtime/gradle/wrapper/gradle-wrapper.properties)
+          paper=$(changed paper minekube-paper-runtime.jar apps/runtimes/paper/versions.json apps/runtimes/paper/Dockerfile)
+          minestom=$(changed minestom minekube-minestom-runtime.jar apps/runtimes/minestom/versions.json apps/runtimes/minestom/Dockerfile \
+            apps/runtimes/minestom/build.gradle.kts apps/runtimes/minestom/settings.gradle.kts apps/runtimes/minestom/gradle/wrapper/gradle-wrapper.properties)
           # The matrices get the entries as versions.json has them; image-publish gets their inputs by image and version.
           {
             echo "paper=$(jq -c 'map(del(.inputs))' <<<"$paper")"
@@ -360,7 +360,7 @@ jobs:
       # images), and got 429s. They are plain jars, the same on every platform.
       - name: The libraries of each Minestom release to build
         if: github.event_name == 'push' && steps.images.outputs.minestom != '[]'
-        working-directory: apps/minestom-runtime
+        working-directory: apps/runtimes/minestom
         env:
           MINESTOM: ${{ steps.images.outputs.minestom }}
         run: |
@@ -376,7 +376,7 @@ jobs:
           path: ${{ runner.temp }}/minestom-libraries
 
   # Paper with the Minekube runtime as container images, ghcr.io/minekube/minekube-paper:<version>
-  # (apps/paper-runtime/Dockerfile): one per Paper version of apps/paper-runtime/versions.json whose inputs changed,
+  # (apps/runtimes/paper/Dockerfile): one per Paper version of apps/runtimes/paper/versions.json whose inputs changed,
   # with the build it pins, this distribution's runtime jar and the GraalVM its manifest pins, for linux/arm64 and
   # linux/amd64, each on its own runner. Only from main, pushed with the workflow's own short-lived token.
   paper-image:
@@ -426,7 +426,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ runner.temp }}/image
-          file: apps/paper-runtime/Dockerfile
+          file: apps/runtimes/paper/Dockerfile
           platforms: ${{ matrix.host.platform }}
           build-args: GRAALVM=${{ steps.context.outputs.graalvm }}
           labels: |
@@ -446,7 +446,7 @@ jobs:
           retention-days: 1
 
   # Minestom with the Minekube runtime as container images, ghcr.io/minekube/minekube-minestom:<version>
-  # (apps/minestom-runtime/Dockerfile): one per Minestom release of apps/minestom-runtime/versions.json, with the
+  # (apps/runtimes/minestom/Dockerfile): one per Minestom release of apps/runtimes/minestom/versions.json, with the
   # libraries it loads (Gradle's `serverLibraries` for that release, which the distribution job resolved), this
   # distribution's runtime jar and the GraalVM its manifest pins, as `paper-image` does: only the releases whose inputs
   # changed.
@@ -499,7 +499,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ runner.temp }}/image
-          file: apps/minestom-runtime/Dockerfile
+          file: apps/runtimes/minestom/Dockerfile
           platforms: ${{ matrix.host.platform }}
           build-args: GRAALVM=${{ steps.context.outputs.graalvm }}
           labels: |

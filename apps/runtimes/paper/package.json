@@ -1,0 +1,18 @@
+{
+  "name": "@minekube/paper-runtime",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test:e2e": "bun test ./test/runtime.e2e.ts"
+  },
+  "devDependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@minekube/alchemy": "workspace:*",
+    "@minekube/cli": "workspace:*",
+    "@minekube/paper": "workspace:*",
+    "@minekube/paper-types": "workspace:*",
+    "effect": "catalog:",
+    "jose": "6.2.19"
+  }
+}

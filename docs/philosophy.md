@@ -1,6 +1,6 @@
 # Wie wir Minekube bauen
 
-*Festgehalten am 6. Dezember.* Was hinter den einzelnen Entscheidungen steht, an einer Stelle. Neue Entscheidungen prüfen wir hieran; die Website erzählt es nach außen ([apps/website](../apps/website)), `AGENTS.md` macht daraus Regeln für den Code.
+*Festgehalten am 6. Dezember.* Was hinter den einzelnen Entscheidungen steht, an einer Stelle. Neue Entscheidungen prüfen wir hieran; die Website erzählt es nach außen ([apps/platform/website](../apps/platform/website)), `AGENTS.md` macht daraus Regeln für den Code.
 
 Minekube ist **die Cloudflare für Minecraft**. Schon die erste Website von Minekube Connect hat das gesagt; mit Connect, Games und Minekube Cloud stimmt es jetzt für den ganzen Stack. Wir ändern, wie Entwickler Minecraft-Netzwerke bauen: Server sind Hosts für Spiele, Netzwerke sind Code, und der Weg von der Idee zum Spiel, das Spieler joinen, ist so kurz wie ein Speichern.
 

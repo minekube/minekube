@@ -1,10 +1,10 @@
 {
   "extends": "./tsconfig.json",
   "include": [
-    "packages/minestom/src/**/*.ts",
-    "apps/hub/src/**/*.ts",
+    "packages/sdk/minestom/src/**/*.ts",
+    "apps/networks/hub/src/**/*.ts",
     "examples/*/minestom/**/*.ts",
-    "apps/*/test/*/minestom/**/*.ts"
+    "apps/*/*/test/*/minestom/**/*.ts"
   ],
   "exclude": []
 }

@@ -5,7 +5,7 @@ import Developers from "./src/Developers.ts";
 import Website from "./src/Website.ts";
 
 /**
- * minekube.com per stage: the site from `apps/website` behind its Worker (`src/Website.ts`) and the archived
+ * minekube.com per stage: the site from `apps/platform/website` behind its Worker (`src/Website.ts`) and the archived
  * developers.minekube.com (`src/Developers.ts`). `staging` serves staging.minekube.com, `prod` minekube.com, which
  * sends what it lacks to the old Connect site at connect.minekube.com. `bun run website:staging:plan`, then
  * `bun run website:staging:deploy`; each builds

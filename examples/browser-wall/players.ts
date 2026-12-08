@@ -4,7 +4,7 @@
 import { BunHttpServer } from "@effect/platform-bun";
 import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
-import { buildBundle } from "@minekube/cli/dev";
+import * as Vite from "@minekube/alchemy/Vite";
 import { Array, Effect, FileSystem, Layer, Order, Path, PubSub, Schema, Stream, String, SubscriptionRef } from "effect";
 import { Digest } from "effect/crypto";
 import { FetchHttpClient, HttpRouter } from "effect/http";
@@ -67,7 +67,7 @@ const chatLine = /\[CHAT\] (.*)$/;
 export const players = Effect.fn("players")(function* (address: string) {
   const path = yield* Path.Path;
   const project = import.meta.dir;
-  const bundle = (file: string) => buildBundle(project, path.join(project, "client", file), "@minekube/client/prelude");
+  const bundle = (file: string) => Vite.bundle({ root: project, entry: path.join(project, "client", file), prelude: "@minekube/client/prelude" });
   const viewer = yield* bundle("viewer.ts");
   const screenshot = yield* bundle("screenshot.ts");
   const api = yield* HttpApiClient.make(Api);

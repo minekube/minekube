@@ -1,4 +1,6 @@
+import * as Minekube from "@minekube/alchemy";
 import { fromJava, Paper, PaperServer, toJava } from "@minekube/paper";
+import { ServerHost } from "alchemy/Runtime/ServerHost";
 import { Effect, Layer, Schedule } from "effect";
 import { Greet, Launch, Launcher, LauncherMessage, PlaceSign } from "./Launcher.ts";
 
@@ -74,4 +76,10 @@ const Commands = Layer.mergeAll(
   })),
 );
 
-export default Paper.make(Paper.mount(LauncherGame, {}).pipe(Effect.provide(Commands)));
+const program = Effect.gen(function* () {
+  const host = yield* ServerHost;
+  yield* host.run(Paper.mount(LauncherGame, {}).pipe(Effect.provide(Commands)));
+});
+
+/** The launcher, on any Paper server: alchemy.run.ts places it. */
+export default class LauncherBundle extends Minekube.Paper.Bundle<LauncherBundle>()("launcher", { main: import.meta.url }, program) {}

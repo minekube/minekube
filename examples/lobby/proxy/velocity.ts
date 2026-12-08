@@ -1,4 +1,6 @@
+import * as Minekube from "@minekube/alchemy";
 import { fromJava, toJava, Velocity, VelocityServer } from "@minekube/velocity";
+import { ServerHost } from "alchemy/Runtime/ServerHost";
 import { Effect, Layer } from "effect";
 import { Connect, Lobby, LobbyMessage, Tell } from "./Lobby.ts";
 
@@ -65,4 +67,10 @@ const Commands = Layer.mergeAll(
   })),
 );
 
-export default Velocity.make(Velocity.mount(LobbyProxy, {}).pipe(Effect.provide(Commands)));
+const program = Effect.gen(function* () {
+  const host = yield* ServerHost;
+  yield* host.run(Velocity.mount(LobbyProxy, {}).pipe(Effect.provide(Commands)));
+});
+
+/** The lobby proxy code, on any Velocity proxy: alchemy.run.ts places it. */
+export default class LobbyBundle extends Minekube.Velocity.Bundle<LobbyBundle>()("lobby", { main: import.meta.url }, program) {}

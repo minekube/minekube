@@ -1,0 +1,17 @@
+{
+  "name": "@minekube/example-own-cloud-games",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "plan": "alchemy plan",
+    "deploy": "alchemy deploy"
+  },
+  "dependencies": {
+    "@alchemy.run/kubernetes": "catalog:",
+    "@minekube/alchemy": "workspace:*",
+    "@minekube/host-kubernetes": "workspace:*",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  }
+}

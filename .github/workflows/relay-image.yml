@@ -10,9 +10,9 @@ on:
     branches: [main]
     paths:
       - .github/workflows/relay-image.yml
-      - apps/relay/**
-      - packages/connector/**
-      - packages/connect-wire/**
+      - apps/platform/relay/**
+      - packages/connect/connector/**
+      - packages/connect/connect-wire/**
       - Cargo.toml
       - Cargo.lock
   workflow_dispatch:
@@ -56,7 +56,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ runner.temp }}/image
-          file: apps/relay/Dockerfile
+          file: apps/platform/relay/Dockerfile
           platforms: ${{ matrix.platform }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}

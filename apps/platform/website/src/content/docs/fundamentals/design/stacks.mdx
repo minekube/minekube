@@ -1,0 +1,193 @@
+---
+title: Stories a stack must serve
+type: concept
+description: "Planned: everything a game developer, a community, a hoster, an operator and Minekube itself does with Minekube, declared in an Alchemy stack: each story, how it is done, and what it still needs."
+---
+
+:::caution[Planned]
+This page describes a design that is not built yet. Today a project is configured in `vite.config.ts` and deployed with `mk deploy`; see [Deploy a version](/deployments/deploy).
+:::
+
+Cloud Games is the general hosting system: the API's hosts, grants and instances, and the host software. Minekube runs one host in it; anyone runs theirs, an equal host.
+
+A Minekube project is declared in an [Alchemy](https://alchemy.run) stack, `alchemy.run.ts`, as a Cloudflare Worker is: networks, servers, hosts and the bundles on them are resources, and a bundle reaches what it needs through bindings. `alchemy dev` runs it on your machine, `alchemy deploy --stage <stage>` on Minekube or anywhere else. The Minekube API stays the truth: every resource calls only the API, so a stack, `mk` and a script can do the same.
+
+This page is the list we check the design against. Each story says who wants what, how a stack does it, and where it stands:
+
+- **Spike**: works in the prototype (`packages/sdk/alchemy`), against the local API.
+- **Design**: written in the sketched code (`apps/networks/hub`, `examples/friends`, `examples/own-cloud-games`, `infra`), not built; needs no change of the API.
+- **Needs API**: needs a primitive of the Minekube API first, named in the story.
+- **Open**: not decided.
+
+## The pieces
+
+| Resource or binding | What it is |
+|---|---|
+| `Minekube.Paper.Bundle`, `Minestom.Bundle`, `Velocity.Bundle` | A bundle, declared in its own module: what it needs (bindings, services), then what runs (`ServerHost.run`). Names no network or server. |
+| `Minekube.Paper`, `Minestom`, `Velocity` | A platform, pinned to a build. |
+| `Minekube.Runtime` | The Minekube runtime of a platform, `latest` or a release, from the releases `MINEKUBE_RELEASES` names. |
+| `Minekube.Network`, `Rule`, `Invite`, `Domain` | A network, whom it trusts, who may join it, its own domain. |
+| `Minekube.Server` | A server of a network: platform, runtime, volume, the host's settings. In `alchemy dev` a process on your machine. |
+| `Minekube.Volume` | Data that outlives a server, kept when a stack is destroyed. |
+| `Minekube.Deployment` | Which bundles run on which servers of a network. |
+| `Minekube.Host.make` | A host's contract: what it runs and allows. Each host publishes its own as a package: Minekube's is `@minekube/minekube-host` (`MinekubeHost`), a self-hoster's their own. |
+| `Minekube.Host.Grant`, `FreeTier`, `LoginRole` | What a host or an operator gives a network. A host's terms (a free share, sleep, lapse) are its grants and config, off by default. |
+| `KubernetesHost`, `ProcessHost` | A host deployed into a cluster, or run on this machine. |
+| `Minekube.ServerToken`, `TrustServers`, `LoginServer` | Bindings: a server's tokens for a Worker, a Worker's trust of a network's servers, the API as a login server. |
+
+## Start and grow a game
+
+1. **Start a game with one command.** `mk init` writes `alchemy.run.ts` and `src/game.ts`; `mk dev` (or `alchemy dev`) runs the API, the relay and a Paper server on your machine and the bundle on it. *Design.*
+2. **No account to begin.** A beginner's first `mk dev` needs no login: everything runs in the local stage, and an account comes with the first deploy. *Design.*
+3. **The first deploy creates what is missing.** The plan says the network will be created, instead of failing with "does not own" or "no target". *Spike* for creating the network; the plan's wording *Design*.
+4. **The template fits the free share.** The server `mk init` writes is checked against the grant of its host at plan, not refused at apply (a 5120 MiB volume against a 2048 MiB grant). *Design*: the host's contract and grant are known at plan.
+5. **Which server am I on?** The stack's outputs and the dev session list every join address: `<network>.<domain>` and `<server>.<network>.<domain>`. *Design.*
+6. **Write a Paper game.** The module declares its bundle:
+   ```ts
+   export default class Arena extends Minekube.Paper.Bundle<Arena>()(
+     "arena",
+     { main: import.meta.url },
+     Effect.gen(function* () {
+       const host = yield* ServerHost;
+       yield* host.run(Paper.mount(ArenaGame, {}));
+     }),
+   ) {}
+   ```
+   *Spike* for the class without bindings; *Design* for `ServerHost`.
+7. **See every save in the game.** In `alchemy dev` the bundle is built on every save and swapped in on the server, players on it. *Spike.*
+8. **A second game on the same server.** A second bundle class, and `bundles: [yield* Lobby, yield* Parkour]` in the server's Deployment, or a second Deployment `on` the same server. *Spike*: a server runs the bundles of every deployment that picks it, the newest per bundle name.
+9. **A game on more servers.** Another `Minekube.Server`, added to `on`, or `on: "role=arena"` with labels on the servers. *Spike.*
+10. **Switch Paper to Minestom.** Change the platform; the compiler points at the bundle, a `Paper.Bundle` does not go onto a Minestom server. The server is replaced, its world stays in its volume, the bundles are rebuilt and the Deployment moves. *Design*; a graceful stop that moves players needs the host's stop (players transferred, `save-all`), which the local host and Cloud Games do today on stop.
+11. **A new Paper build.** `Minekube.Paper("Paper", { version: "26.3" })` resolves the newest build at every plan: a new one is an update, and every bundle for it rebuilds. `build` pins one. *Spike*; the server taking the new build *Needs API* (the spec envelope).
+12. **Configuration.** `yield* Config.String("NAME")` in the bundle's constructor is read at plan and shipped with the bundle, as in a Worker. *Design*; the spike passes `env` through a generated entry.
+13. **Call my own backend.** The friends lobby calls its Worker with the server's tokens, and the Worker trusts only the network's servers; nothing is passed in the stack:
+    ```ts
+    // the bundle's side
+    Layer.effect(BackendEndpoint, Minekube.ServerToken(FriendsWorker))
+    // the Worker's side
+    const servers = yield* Minekube.TrustServers(Network);
+    ```
+    *Design.*
+14. **Storage from a game.** A server is no Worker, so it gets no native Cloudflare binding: a game reaches a Bucket or a database through a Worker of its own (story 9), or through an HTTP binding with a scoped token, as Alchemy's `ReadWriteBucketHttp`. *Open* for the direct form.
+15. **Wrong combinations do not compile.** A Paper bundle in a Minestom deployment, a Paper deployment on a Minestom server, a platform the host does not run. *Spike.*
+16. **Test the rules without a server.** Logic components in `bun test`, services replaced by test layers (a `BackendEndpoint` of your own). *Built*, unchanged.
+17. **Test the whole stack.** A test deploys the stack to `test_$USER`, local or remote, lets bots join, and destroys it. *Design*, on Alchemy's `Test.make`.
+18. **Read a server's log.** `alchemy logs` and the dev session show each server's console next to the Worker's. *Design.*
+19. **An agent develops the game.** It runs `alchemy dev` and `alchemy plan` and reads their JSON events; the public skill teaches the stack. *Design.*
+20. **A local server in a live network.** `alchemy dev --stage staging` runs the developer's server on their machine, joined to the staging network, as `dev.join` does today, with the trust the network gives it. *Design.*
+21. **The plan says what players feel.** An agent or a developer reads the plan before applying it: each change says whether it restarts a server or moves players. *Design.*
+22. **Hot-load into staging or production.** `alchemy dev --stage staging` publishes each save to the live network; when dev stops, the last version stays or the one before comes back, as the stack says (`onStop: "keep" | "rollback"`). *Spike* for publishing to any API; *Design* for the stop.
+23. **Profile a game.** `mk profile` (the `p` key in the dev session) on a local server and on a cloud server, and a cloud server's logs and crash loops in the same session. *Design.*
+24. **A bundle for every server with a label.** `on: "role=minigame"`: a server added later with that label runs it without a change of the stack. *Spike.*
+25. **Strict or tolerant versions.** A bundle says whether it loads on another build of its platform than it was built for (`strictVersions` today). *Design.*
+
+## Share
+
+26. **Share a bundle.** Publish the program, which asks for services, not resources (`LobbyProgram` needs a `BackendEndpoint`), as a package. *Design.*
+27. **Run someone else's bundle in my network.** Import their program, provide its services with layers of your own, declare your bundle class around it and place it with a Deployment:
+    ```ts
+    export default class Lobby extends Minekube.Paper.Bundle<Lobby>()(
+      "lobby", { main: import.meta.url },
+      LobbyProgram.pipe(Effect.provide(MyBackendEndpoint)),
+    ) {}
+    ```
+    *Design.*
+28. **Share a feature with its infrastructure.** A Layer that declares its Worker and binds it (Alchemy's "services own their infrastructure"), so a network gets friends, a leaderboard or a shop with one `Effect.provide`. *Design.*
+29. **Share a host's contract.** A hoster publishes its `Host.make` as a package; its customers' stacks are typed by it. Cloud Games' ships with `@minekube/alchemy`. *Design.*
+30. **The compiler says what is missing.** A community bundle (`@community/friends`) whose services nobody provides does not compile, and the error names the service (`BackendEndpoint`). *Design.*
+
+## Stages, CI and releases
+
+31. **My own sandbox.** `alchemy dev` uses the stage `dev_$USER`, `alchemy deploy` `live_$USER`; nothing of another developer's is touched. *Design.*
+32. **Staging, then production.** The same stack with `--stage staging` and `--stage prod`; the network's name follows the stage (`friends-staging`, `friends`). *Design.*
+33. **Promote the exact build.** The version that ran on staging goes to production unchanged. Today a version is uploaded per network: *Needs API* (versions independent of a network).
+34. **Roll back.** Revert the commit and deploy: the Deployment points at the earlier version, which is still uploaded. `mk rollback` stays as a one-off. *Spike* for the Deployment's update.
+35. **A preview per pull request.** CI deploys `--stage pr-42` to a network of its own on its host's free share and destroys it when the pull request closes. *Design*; removing the network *Needs API* (network delete).
+36. **Deploy from CI without a static token.** The network trusts the CI's OIDC issuer (`Minekube.Rule` with GitHub's issuer and the repository as subject). *Spike* for the rule; the stack's own token from CI *Needs API* (account JWTs).
+37. **See a change before it happens.** `alchemy plan` lists each bundle, version, deployment and server that changes, and fails on what a host refuses or a runtime cannot run. *Spike.*
+38. **A team shares staging.** The stage's state lives in a shared state store. *Open*: the state store's upgrade (decision A).
+39. **Many stacks in one monorepo.** One stack per network or team; shared parts are packages; another stack's outputs are read with its Stack tag or `Minekube.Network.ref(...)`. *Design.*
+40. **Roll back in an incident, without the stack.** `mk rollback` calls the API; the next plan shows the difference to the stack and either takes it back or keeps it. *Built* for `mk rollback`; *Design* for the plan.
+41. **Two developers, one network.** Each has `dev_$USER`; both deploy to the shared staging network, and a second deploy while one runs waits or fails clearly, as the state store locks. *Open* (decision A).
+42. **Drift.** Someone changed a deployment through the API or `mk`: `alchemy drift` and the next plan show it, and correct it or adopt it. *Design.*
+43. **Checks on every pull request.** CI runs `alchemy plan` as a check, and `alchemy deploy --stage prod` on merge, with GitHub's OIDC token trusted by a `Rule`. *Spike* for the rule; *Needs API* (account JWTs) for the stack's own token.
+44. **Delete a stage.** `alchemy destroy --stage pr-42` removes all of it but volumes kept by their retain policy, and the host's free share has room again. *Design*; *Needs API* (network delete).
+
+## Servers, runtime and plugins
+
+45. **Pick the runtime.** `Minekube.Runtime("Runtime", { platform: "paper", version: "latest" })`, or a release. *Spike* (resolve); the server installing it *Needs API* (the spec envelope).
+46. **A bundle needs a newer runtime.** The plan refuses a bundle built against an SDK the runtime cannot run. *Spike.* With `version: "compatible"` it moves the servers to the newest runtime that runs it. *Design.*
+47. **Add a Paper plugin.** `Minecraft.Plugin("LuckPerms", { server, from: Modrinth("luckperms", "5.4") })`, with its digest; the host decides whether it allows plugins. *Design*; on a host *Needs API* (the spec envelope).
+48. **Set `server.properties` or a config file.** `Minecraft.Properties`, `Minecraft.ConfigFile`. *Design*; *Needs API* (the spec envelope).
+49. **JVM settings.** `run: { jvm: { "minestom.entity-view-distance": 8 } }`, as far as the host's contract allows. *Design*; *Needs API* (the spec envelope).
+50. **A server that is always on.** `run: { always: true }`, where the grant allows it. *Needs API* (always-running instances).
+51. **Sleep when empty, wake on join.** A host's grant can put servers to sleep (Minekube's free share does); a network's own policy stays code (`src/sleep.ts`). *Built* in the API; the grant in the stack (`FreeTier`) *Design*.
+52. **A proxy bundle.** `Minekube.Velocity.Bundle` on a `Minekube.Server` with the platform Velocity. *Design*; a managed Velocity instance *Needs API* (the API's instances run Paper and Minestom).
+53. **A Minestom game.** `Minekube.Minestom.Bundle`; the runtime is the server itself. *Design.*
+54. **Client bundles.** `Minekube.Client.Bundle` on the same Version and Deployment path. *Design*; how players get them is *Open*.
+55. **One network, several hosts.** The lobby on Cloud Games, the arena on one's own host (a panel or Docker), in one network and one stack: `host` per server. *Design*; a host of one's own without Minekube's admin *Needs API* (hosts as identities).
+56. **A runtime upgrade on every server.** With `version: "latest"` the plan lists every server that restarts; they restart one at a time, players transferred first. *Design*; *Needs API* (the spec envelope).
+57. **An SDK upgrade a server's runtime cannot run.** The plan refuses and says which to bump: the runtime, or the SDK back. *Spike.*
+58. **The host is full.** The plan, or at the latest the apply, says why, with the host's reason (`OverQuota`), instead of a server that never starts. *Design.*
+
+## Data and secrets
+
+59. **The world survives a new server.** `Minekube.Volume("World", { network, sizeMiB })` on the server, piped through `RemovalPolicy.retain()`: replacing the server or destroying the stack keeps it. *Design.*
+60. **Backups.** Snapshots of a volume as resources. *Open.*
+61. **A secret for a bundle.** A Discord token as an Alchemy secret, reaching the bundle through a binding as `Redacted`, never as plain configuration. *Design*; how it travels to a server is *Open*.
+62. **Delete a world on purpose.** Remove the volume from the stack with the retain policy lifted. *Design.*
+63. **Import a world.** `Minekube.Volume("World", { from: "https://…/world.zip" })` fills a new volume once; a backup is restored the same way into a new server. *Design.*
+64. **A plugin a host forbids.** LuckPerms from Modrinth with its hash on a host that allows no foreign plugins (Minekube's free share) fails the plan. *Design.*
+65. **Rotate a secret.** Change it in the stack: the server gets it at its next start or with the next bundle, and it shows in no plan and no log. *Design*; the way to the server is *Open*.
+
+## Networks and players
+
+66. **Players join my network.** `Minekube.Network("Network", { name })`; players join at `<name>.<domain>`, the domain the API names. *Spike.*
+67. **Choose where players arrive.** `entry: true` on a server, or a selector on the network. *Design.*
+68. **My own domain.** `Minekube.Domain`. *Needs API.*
+69. **Let servers in by identity.** `Minekube.Rule` trusts an OIDC issuer's subjects. *Spike.*
+70. **Invite a server into my network.** `Minekube.Invite`. *Design.*
+71. **From the hub into a network.** Players move from `play` into a customer's network, which trusts the hub as its login server; the friends Worker trusts a network's servers the same way. *Design.*
+72. **Share or hand over a network.** Another account becomes an admin of the network, or its owner. *Needs API* (members of a network).
+73. **Wait for a sleeping network.** A player joins a free network that sleeps and sees "Logging in…" for the seconds it takes to wake. *Built.*
+74. **Moved, not dropped.** A player on a server the stack replaces (Paper to Minestom) is transferred to the new one. *Design.*
+75. **Link an account in the hub.** A player gets a login code from the hub (the `LoginServer` binding). *Design*; *Needs API* (the login role).
+76. **A host goes away.** Its servers show as unknown, players arrive at another entry server, and the API stays consistent. *Open.*
+
+## Hosters
+
+77. **Host on Minekube's Cloud Games host.** `host: MinekubeHost` (from `@minekube/minekube-host`) on a server, typed by the host's contract; Minekube's host grants the first network of an account its free share. *Design.*
+78. **Run a Cloud Games host on my own Kubernetes.** The same software as Minekube's host, an equal host in Cloud Games: its own contract with `Host.make` (`AcmeHost`, published as its package), then `KubernetesHost("CloudGames", { host: AcmeHost, cluster, sandbox: "gvisor", capacity })` from `@minekube/host-kubernetes`, and grants to networks (`examples/own-cloud-games`). *Design.*
+79. **Allow only what I want.** A host's contract is its policy: only Paper, limited egress, no plugins, at most 2 GiB. A server past it does not compile or fails the plan, and the API and the host check again. *Spike* for the types and the schema.
+80. **"A container, it is yours."** A host whose contract takes any image and any plugin. *Design.*
+81. **A panel as a host.** A Pterodactyl or Pelican adapter on `@minekube/host`. *Design.*
+82. **Grant networks without Minekube's admin.** The host is an account of its own and answers a network's request with its grant. *Needs API* (hosts as identities, in-band enrollment).
+83. **Cap a customer.** `Minekube.Host.Grant` with limits. *Spike*, admin-only today.
+84. **A cluster to test on.** `Akua.Cluster` gives the cluster a `KubernetesHost` runs on. *Design*, in Akua's own provider.
+85. **A contract checked twice.** A field the host does not allow fails the customer's compile; the host checks again at apply. *Spike* for the compile and the plan.
+86. **Change my host's terms in code.** The hoster's `FreeTier` (sleep after 10 minutes, one running server) changes in its stack; existing networks get it at the next apply. *Design.*
+
+## Operating Minekube
+
+87. **Run my own Minekube.** The API and the relay as components of a stack, at your domains, as `infra` deploys Minekube's. *Design*; `infra` does it today with its own code.
+88. **Fork Minekube.** The runtime comes from the releases `MINEKUBE_RELEASES` names, the API from `MINEKUBE_API`; nothing names Minekube's domains. *Spike.*
+89. **A free share on my host.** `Minekube.FreeTier("Free", { host, grant, perAccount: 1 })`: a term of one host, a component that issues its grants; nothing in the API or Cloud Games, and off unless a host declares it. Minekube's host declares one in `infra`. *Design.*
+90. **Give a network the login role.** `Minekube.LoginRole("PlayLogin", { network: "play" })`, an operator's resource. *Needs API* (the login role).
+91. **The platform as one stack.** The API, the relay, `KubernetesHost`, its free share and DNS in one stack; a fork deploys the same stack under its own domains without a change of code. *Design.*
+92. **A QA cluster per pull request.** `Akua.Cluster`, the platform and a test network in one stack, destroyed after the run. *Design.*
+93. **Legacy Connect stays.** The Connect plugin, connect.minekube.com and app.minekube.com keep running untouched; importing a Connect endpoint into a network comes later. *Open*, only noted.
+
+## Minekube on itself
+
+94. **The hub is a network like anyone's.** `apps/networks/hub/alchemy.run.ts`: the network `play`, one server on Minekube's Cloud Games host, its volume, the hub's bundle. *Design*; *Needs API* for the login role, an always-on server and JVM settings in the spec.
+95. **The hub logs players in and shows their networks.** The hub's bundle asks for `Minekube.LoginServer`; no token file, no environment variables. *Design*; *Needs API* (the login role).
+96. **Minekube's infrastructure.** `infra/network.run.ts` declares the API, the relay, Minekube's Cloud Games host with its numbers and its free share and what the hub is given. *Design.*
+97. **The friends example end to end.** The network, the Worker, a lobby server and the lobby bundle in one stack, nothing passed by hand. *Design*; *Spike* in its earlier form.
+98. **The website.** Plain Cloudflare resources, no Minekube resource. *Built.*
+
+## Tools
+
+99. **`mk dev` and the TUI.** `mk dev` runs `alchemy dev` and shows its session: resources and their states, the plan of each change, logs. It orchestrates nothing of its own. *Design.*
+100. **`mk deploy`, `mk plan`, `mk destroy`.** They run Alchemy on the project's stack; power users run `alchemy` directly. *Design.*
+101. **Move an existing project.** The skill converts `vite.config.ts` targets, an itzg docker-compose or a Pterodactyl egg into a stack. *Design.*
+102. **Types for my platform version.** `mk types` reads the platforms the stack declares. *Design.*

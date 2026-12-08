@@ -1,11 +1,13 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Kubernetes from "@alchemy.run/kubernetes";
+import * as Minekube from "@minekube/alchemy";
+import { MinekubeHost } from "@minekube/minekube-host";
 import * as Alchemy from "alchemy";
 import { ConfigProvider, Effect, Layer, Schema } from "effect";
 import * as Cluster from "./src/Cluster.ts";
 import Api, { BundleBucket } from "@minekube/api/Api";
 import * as CloudGames from "./src/CloudGames.ts";
-import { Hub } from "./src/Hub.ts";
+import { KubernetesHost } from "@minekube/host-kubernetes/alchemy";
 import { NodeAddress } from "./src/NodeAddress.ts";
 import { Relay, RelayAccounts } from "./src/Relay.ts";
 
@@ -17,7 +19,7 @@ const domainOf = (stage: string) => {
   // *.minekube.net and *.play.minekube.net are Minekube Connect's; Minekube networks live under g.minekube.net.
   if (stage === "prod") return `g.${zone}`;
   if (stage === "staging") return `staging.${zone}`;
-  throw new Error(`No stage "${stage}": deploy staging or prod. Locally the Minekube API runs from apps/api.`);
+  throw new Error(`No stage "${stage}": deploy staging or prod. Locally the Minekube API runs from apps/platform/api.`);
 };
 
 /**
@@ -27,7 +29,7 @@ const domainOf = (stage: string) => {
 const apiHostOf = (stage: string) => {
   if (stage === "prod") return "api.minekube.com";
   if (stage === "staging") return "api.staging.minekube.com";
-  throw new Error(`No stage "${stage}": deploy staging or prod. Locally the Minekube API runs from apps/api.`);
+  throw new Error(`No stage "${stage}": deploy staging or prod. Locally the Minekube API runs from apps/platform/api.`);
 };
 
 /**
@@ -98,9 +100,9 @@ const prodThrottleNamespace = "4777";
 const prodLoginThrottleNamespace = "4779";
 
 /**
- * Minekube networks: the Minekube API from `apps/api` at `api.minekube.com` (`api.staging.minekube.com` for staging)
+ * Minekube networks: the Minekube API from `apps/platform/api` at `api.minekube.com` (`api.staging.minekube.com` for staging)
  * and the DNS that sends players to a relay. Each stage runs its relay in the minekube-prod cluster (`src/Relay.ts`)
- * in the namespace `minekube-<stage>`, the hub at `play.<domain>` (`src/Hub.ts`) and Cloud Games (`src/CloudGames.ts`)
+ * in the namespace `minekube-<stage>`, what Minekube gives the hub at `play.<domain>` (`apps/networks/hub/alchemy.run.ts`) and Cloud Games (`src/CloudGames.ts`)
  * in `cloud-games-<stage>`. `bun run staging:plan`, then `bun run staging:deploy`; `network:plan` and `network:deploy`
  * for prod. Relays and admins show the API short-lived tokens of the cluster's service accounts (`src/Cluster.ts`); no
  * stage has a static token.
@@ -108,7 +110,8 @@ const prodLoginThrottleNamespace = "4779";
 export default Alchemy.Stack(
   "minekube-network",
   {
-    providers: Layer.mergeAll(Cloudflare.providers(), Kubernetes.providers()),
+    // Minekube's own resources against the stage's API, as any stack's: the operator's (admin) token of the stage.
+    providers: Layer.mergeAll(Cloudflare.providers(), Kubernetes.providers(), Minekube.providers()),
     state: Cloudflare.state(),
     // What the Worker reads, and none of it secret: the stage decides it.
     secrets: ({ stage }) => [
@@ -126,16 +129,11 @@ export default Alchemy.Stack(
           if (free && !(yield* Cluster.bandwidthConfigured)) {
             return yield* Effect.die("freeHosting is on, but the cluster's Cilium has no bandwidth manager (infra/AGENTS.md says how to turn it on)");
           }
-          const defaultHost = { host: CloudGames.hostUserOf(stage), ...freeGrant };
-          const defaultHostJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(defaultHost).pipe(Effect.orDie);
           return ConfigProvider.fromUnknown({
             MINEKUBE_NETWORK_DOMAIN: domain,
             MINEKUBE_API_DOMAIN: api,
             MINEKUBE_OPERATORS: operatorsJson,
             ...(stage === "prod" ? { MINEKUBE_API_THROTTLE_NAMESPACE: prodThrottleNamespace, MINEKUBE_API_LOGIN_THROTTLE_NAMESPACE: prodLoginThrottleNamespace } : {}),
-            ...(free ? { MINEKUBE_DEFAULT_HOST: defaultHostJson } : {}),
-            // The hub (`src/Hub.ts`) is where players get a login code; it runs where the stage has a relay.
-            ...(relayAddressOf(stage) === undefined ? {} : { MINEKUBE_LOGIN_HUB: `play.${domain}` }),
           });
         }),
       ),
@@ -157,7 +155,12 @@ export default Alchemy.Stack(
     yield* Cluster.BandwidthChecked({ freeHosting: freeHosting[stage] === true });
     // Cloud Games: managed instances of the networks that grant its host, on the same node for now, so each network's
     // ceiling is small: a grant sets it lower, never higher.
-    const cloudGames = yield* CloudGames.CloudGames({
+    // Minekube's Cloud Games host, one host among any: the software anyone runs on their Kubernetes
+    // (`@minekube/host-kubernetes`, what src/CloudGames.ts builds by hand today), under its contract
+    // (`@minekube/minekube-host`), with Minekube's numbers for this cluster.
+    const cloudGamesHost = MinekubeHost;
+    const cloudGames = yield* KubernetesHost("CloudGames", {
+      host: cloudGamesHost,
       stage,
       api: apiUrl,
       relays: [`https://${host}/`],
@@ -167,6 +170,10 @@ export default Alchemy.Stack(
       limited: limitedServers,
       relayPort: 443,
     });
+    // This host's free share: every account's first network gets this grant of it, as long as the share has room.
+    // A term of this host, as a component that issues grants: nothing the API or Cloud Games has built in, and off
+    // unless a host declares it (was MINEKUBE_DEFAULT_HOST).
+    if (freeHosting[stage] === true) yield* Minekube.FreeTier("Free", { host: cloudGamesHost.name, ...freeGrant });
 
     const address = relayAddressOf(stage);
     if (address === undefined) return { api: api.url, cloudGames: cloudGames.namespace };
@@ -177,15 +184,11 @@ export default Alchemy.Stack(
     // Unproxied: players speak Minecraft to 25565 and connectors TLS to the relay itself.
     yield* Cloudflare.DNS.Record("RelayRecord", { zoneId: dns.zoneId, name: host, type: "A", content: address, ttl: 300, proxied: false });
     yield* Cloudflare.DNS.Record("NetworksRecord", { zoneId: dns.zoneId, name: `*.${domain}`, type: "A", content: address, ttl: 300, proxied: false });
-    const hub = yield* Hub({
-      // mk's releases default to the prod API; staging has a short name.
-      loginApi: stage === "prod" ? "" : stage,
-      namespace: accounts.namespace,
-      network: "play",
-      api: apiUrl,
-      deployed: api.url,
-      relay: `https://${host}/`,
-    });
-    return { api: api.url, relay: `https://${host}`, image: relay.image, hub: `play.${domain}`, hubImage: hub.image, cloudGames: cloudGames.namespace };
+    // The hub is a network like anyone's (apps/networks/hub/alchemy.run.ts, deployed from there). What Minekube gives it as the
+    // operator: Cloud Games' grant, which never sleeps and allows a server that is always on, and the login server
+    // role, where players get their login codes (was HubTrust, the hub's token and MINEKUBE_LOGIN_HUB).
+    yield* Minekube.Host.Grant("PlayGrant", { network: "play", host: cloudGamesHost.name, limits: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 5120 }, always: true });
+    yield* Minekube.LoginRole("PlayLogin", { network: "play" });
+    return { api: api.url, relay: `https://${host}`, image: relay.image, hub: `play.${domain}`, cloudGames: cloudGames.namespace };
   }),
 );

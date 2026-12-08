@@ -16,15 +16,15 @@ build/
 .kotlin/
 /target/
 # Generated from the platforms' own jars (`bun run types`, or a runtime on its server), never committed.
-/packages/paper-types/*
-!/packages/paper-types/package.json
-/packages/velocity-types/*
-!/packages/velocity-types/package.json
-/packages/minestom-types/*
-!/packages/minestom-types/package.json
-/packages/minecraft-types/*
-!/packages/minecraft-types/package.json
+/packages/types/paper/*
+!/packages/types/paper/package.json
+/packages/types/velocity/*
+!/packages/types/velocity/package.json
+/packages/types/minestom/*
+!/packages/types/minestom/package.json
+/packages/types/minecraft/*
+!/packages/types/minecraft/package.json
 
-# Projects tools/minekube-cli/deploy.test.ts makes, should a run end before it removes them.
-tools/minekube-cli/.deploy-test-*/
-tools/minekube-cli/.host-e2e-*/
+# Projects apps/cli/deploy.test.ts makes, should a run end before it removes them.
+apps/cli/.deploy-test-*/
+apps/cli/.host-e2e-*/

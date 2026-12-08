@@ -6,7 +6,8 @@
 // the container runs again, a click opens the page anew. Needs the image of the dev server's Kitesurf
 // (`src/game.ts`) and Docker. Run with `bun run test:e2e`. Local only.
 import { BunServices } from "@effect/platform-bun";
-import { buildBundle, defaultNetwork, installGame } from "@minekube/cli/dev";
+import { defaultNetwork, installGame } from "@minekube/cli/dev";
+import * as Vite from "@minekube/alchemy/Vite";
 import { devNetwork } from "@minekube/cli/server";
 import { expect, test } from "bun:test";
 import { Array, Clock, Effect, FileSystem, Layer, Path, Schedule, String } from "effect";
@@ -52,7 +53,7 @@ const outage = Effect.gen(function* () {
 
   const network = yield* defaultNetwork;
   const lobby = path.join(network, "lobby");
-  const game = yield* buildBundle(project, path.join(project, "test/outage/src/game.ts"), "@minekube/paper/prelude");
+  const game = yield* Vite.bundle({ root: project, entry: path.join(project, "test/outage/src/game.ts"), prelude: "@minekube/paper/prelude" });
   yield* installGame(lobby, id, game);
   yield* Effect.addFinalizer(() => fs.remove(path.join(lobby, "plugins/Minekube/games", `${id}.js`)).pipe(Effect.ignore));
 

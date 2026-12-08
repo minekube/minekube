@@ -11,11 +11,12 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
-import { buildBundle, defaultNetwork, installProxyBundle, projectBundle } from "@minekube/cli/dev";
-import { preludes } from "@minekube/vite/Config";
+import { defaultNetwork, installProxyBundle } from "@minekube/cli/dev";
+import * as Vite from "@minekube/alchemy/Vite";
 import { rcon } from "@minekube/cli/rcon";
 import { devNetwork, readProperties } from "@minekube/cli/server";
 import { afterAll, expect, test } from "bun:test";
+import { lobbyBundle } from "./test/bundle.ts";
 import { Array, Clock, Config, Console, Effect, FileSystem, Layer, Option, Path, Schedule, Schema, String } from "effect";
 import { Digest } from "effect/crypto";
 import { FetchHttpClient, HttpRouter } from "effect/http";
@@ -56,9 +57,9 @@ const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
   const root = yield* defaultNetwork;
   const network = yield* devNetwork;
   const proxy = path.join(root, network.proxy.name);
-  const lobby = yield* projectBundle(import.meta.dir, "lobby");
+  const lobby = yield* lobbyBundle(import.meta.dir);
   yield* installProxyBundle(proxy, "lobby", lobby);
-  const driver = yield* buildBundle(path.join(import.meta.dir, "test/driver"), "proxy/velocity.ts", preludes.velocity);
+  const driver = yield* Vite.bundle({ root: path.join(import.meta.dir, "test/driver"), entry: "proxy/velocity.ts", prelude: Vite.preludes.velocity });
   yield* installProxyBundle(proxy, "matrix-driver", driver);
   return proxy;
 })));

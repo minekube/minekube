@@ -55,8 +55,8 @@ Needs [Bun](https://bun.sh) 1.4.4, [mise](https://mise.jdx.dev) for the pinned G
 ```sh
 bun install --frozen-lockfile
 mise exec -- bun run types                                         # Paper, Minestom, Velocity and Minecraft types, from their jars
-mise exec -- bun tools/minekube-cli/cli.ts server --accept-eula   # Paper on localhost:25569; keep it running
-bun tools/minekube-cli/cli.ts dev examples/launcher                # rebuilds and swaps the game on every save
+mise exec -- bun apps/cli/cli.ts server --accept-eula   # Paper on localhost:25569; keep it running
+bun apps/cli/cli.ts dev examples/launcher                # rebuilds and swaps the game on every save
 ```
 
 Join `localhost:25569`, right-click the sign next to spawn, then edit [`examples/launcher/src/game.ts`](examples/launcher/src/game.ts) and save. Open `http://127.0.0.1:4774` for the devtools.
@@ -64,32 +64,32 @@ Join `localhost:25569`, right-click the sign next to spawn, then edit [`examples
 A whole network, with the local Minekube API and relay in front of Velocity and two Paper servers:
 
 ```sh
-mise exec -- bun tools/minekube-cli/cli.ts server --network --accept-eula
-bun tools/minekube-cli/cli.ts dev examples/lobby
+mise exec -- bun apps/cli/cli.ts server --network --accept-eula
+bun apps/cli/cli.ts dev examples/lobby
 ```
 
-Join `localhost:25577` and type `/lobby`. `mk init` and `mk init --proxy` start a project of your own; the [CLI's README](tools/minekube-cli/README.md) covers every command. Without this repository, `curl -fsSL https://minekube.com/install | bash` (Windows: `powershell -c "irm https://minekube.com/install.ps1 | iex"`) installs Bun if it is missing and `mk` from the newest GitHub Release; it downloads Java, Paper and the runtimes of its own build.
+Join `localhost:25577` and type `/lobby`. `mk init` and `mk init --proxy` start a project of your own; the [CLI's README](apps/cli/README.md) covers every command. Without this repository, `curl -fsSL https://minekube.com/install | bash` (Windows: `powershell -c "irm https://minekube.com/install.ps1 | iex"`) installs Bun if it is missing and `mk` from the newest GitHub Release; it downloads Java, Paper and the runtimes of its own build.
 
 ## Status
 
-Games and networks run locally end to end: `mk server --network` starts the Minekube API, a relay, Velocity and two Paper servers, and the client matrix plays them nightly. Production runs the Minekube API at `api.minekube.com`, networks at `<network>.g.minekube.net`, and the hub at `play.g.minekube.net`: a network like anyone's, Minestom running [`apps/hub`](apps/hub) on the public SDK, joined by its Kubernetes service account. Staging (`api.staging.minekube.com`, `play.staging.minekube.net`) gets every change first. Every build of `main` that passes CI is a GitHub Release of `mk`. [`tasks.md`](tasks.md) has the plan.
+Games and networks run locally end to end: `mk server --network` starts the Minekube API, a relay, Velocity and two Paper servers, and the client matrix plays them nightly. Production runs the Minekube API at `api.minekube.com`, networks at `<network>.g.minekube.net`, and the hub at `play.g.minekube.net`: a network like anyone's, Minestom running [`apps/networks/hub`](apps/networks/hub) on the public SDK, joined by its Kubernetes service account. Staging (`api.staging.minekube.com`, `play.staging.minekube.net`) gets every change first. Every build of `main` that passes CI is a GitHub Release of `mk`. [`tasks.md`](tasks.md) has the plan.
 
 ## Repository
 
 | Path | What it is |
 |---|---|
-| [`apps/paper-runtime`](apps/paper-runtime), [`apps/minestom-runtime`](apps/minestom-runtime), [`apps/velocity-runtime`](apps/velocity-runtime), [`apps/fabric-runtime`](apps/fabric-runtime) | The runtimes inside Paper, Minestom, Velocity and the Fabric client (Kotlin, GraalJS), on [`apps/runtime-core`](apps/runtime-core) |
-| [`apps/api`](apps/api) | The Minekube API, a Cloudflare Worker with Durable Objects (the registry of networks and instances among them), in Effect |
-| [`apps/relay`](apps/relay) | The relay (Rust): Minecraft in, iroh out, with its own Let's Encrypt certificate |
-| [`apps/hub`](apps/hub) | The Minekube hub, a game on the public SDK |
-| [`apps/web`](apps/web) | The web app with the live view of a world |
-| [`packages/paper`](packages/paper), [`packages/minestom`](packages/minestom), [`packages/velocity`](packages/velocity), [`packages/client`](packages/client) | The SDKs, one per platform: `@minekube/paper`, `@minekube/minestom`, `@minekube/velocity`, `@minekube/client` |
-| [`packages/host`](packages/host), [`packages/host-kubernetes`](packages/host-kubernetes) | Hosts of managed instances: the SDK, and Cloud Games' host on Kubernetes |
-| [`apps/website`](apps/website) | minekube.com: the product docs, blog and changelog |
-| [`packages/network`](packages/network) | `@minekube/network`: the registry's messages, the Minekube API, label selectors |
-| [`packages/connector`](packages/connector), [`packages/connect-wire`](packages/connect-wire) | The connector (Rust) inside every server, and the wire it shares with the relay and the Minekube API |
-| [`packages/view`](packages/view) | Renders a Minecraft world in the browser, from recordings or live |
-| [`tools/minekube-cli`](tools/minekube-cli) | `mk`: dev servers, live install, projects, the local Minekube API and relay |
+| [`apps/runtimes/paper`](apps/runtimes/paper), [`apps/runtimes/minestom`](apps/runtimes/minestom), [`apps/runtimes/velocity`](apps/runtimes/velocity), [`apps/runtimes/fabric`](apps/runtimes/fabric) | The runtimes inside Paper, Minestom, Velocity and the Fabric client (Kotlin, GraalJS), on [`apps/runtimes/core`](apps/runtimes/core) |
+| [`apps/platform/api`](apps/platform/api) | The Minekube API, a Cloudflare Worker with Durable Objects (the registry of networks and instances among them), in Effect |
+| [`apps/platform/relay`](apps/platform/relay) | The relay (Rust): Minecraft in, iroh out, with its own Let's Encrypt certificate |
+| [`apps/networks/hub`](apps/networks/hub) | The Minekube hub, a game on the public SDK |
+| [`apps/platform/web`](apps/platform/web) | The web app with the live view of a world |
+| [`packages/sdk/paper`](packages/sdk/paper), [`packages/sdk/minestom`](packages/sdk/minestom), [`packages/sdk/velocity`](packages/sdk/velocity), [`packages/sdk/client`](packages/sdk/client) | The SDKs, one per platform: `@minekube/paper`, `@minekube/minestom`, `@minekube/velocity`, `@minekube/client` |
+| [`packages/hosts/host`](packages/hosts/host), [`packages/hosts/kubernetes`](packages/hosts/kubernetes) | Hosts of managed instances: the SDK, and Cloud Games' host on Kubernetes |
+| [`apps/platform/website`](apps/platform/website) | minekube.com: the product docs, blog and changelog |
+| [`packages/platform/network`](packages/platform/network) | `@minekube/network`: the registry's messages, the Minekube API, label selectors |
+| [`packages/connect/connector`](packages/connect/connector), [`packages/connect/connect-wire`](packages/connect/connect-wire) | The connector (Rust) inside every server, and the wire it shares with the relay and the Minekube API |
+| [`packages/sdk/view`](packages/sdk/view) | Renders a Minecraft world in the browser, from recordings or live |
+| [`apps/cli`](apps/cli) | `mk`: dev servers, live install, projects, the local Minekube API and relay |
 | [`examples`](examples) | Games and a proxy bundle, each a complete project |
 | [`infra`](infra) | Every deployment, declared with [Alchemy](https://alchemy.run): staging and prod |
 

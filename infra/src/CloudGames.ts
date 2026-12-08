@@ -56,23 +56,23 @@ const encodeConfig = Schema.encodeEffect(Schema.fromJsonString(HostConfig, { spa
 const versionsOf = (app: string) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
-    const file = yield* path.fromFileUrl(new URL(`../../apps/${app}/versions.json`, import.meta.url));
+    const file = yield* path.fromFileUrl(new URL(`../../apps/runtimes/${app}/versions.json`, import.meta.url));
     const fs = yield* FileSystem.FileSystem;
     const text = yield* fs.readFileString(file);
     const versions = yield* Schema.decodeEffect(Schema.fromJsonString(Versions))(text);
     return Array.map(versions, ({ version }) => version);
   });
 
-/** The host's program, `packages/host-kubernetes/src/main.ts`, bundled into one file for Bun. */
+/** The host's program, `packages/hosts/kubernetes/src/main.ts`, bundled into one file for Bun. */
 const bundle = Effect.gen(function* () {
   const path = yield* Path.Path;
-  const entry = yield* path.fromFileUrl(new URL("../../packages/host-kubernetes/src/main.ts", import.meta.url));
+  const entry = yield* path.fromFileUrl(new URL("../../packages/hosts/kubernetes/src/main.ts", import.meta.url));
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   return yield* spawner.string(ChildProcess.make("bun", ["build", entry, "--target", "bun", "--minify"]));
 });
 
 /**
- * Cloud Games' Kubernetes host (`packages/host-kubernetes`) for a stage, in the cluster of the stage's relay: it runs
+ * Cloud Games' Kubernetes host (`packages/hosts/kubernetes`) for a stage, in the cluster of the stage's relay: it runs
  * the managed instances of the networks that grant it, each network in a namespace of its own. Which networks those
  * are, and each one's limits, it learns from the Minekube API as they are granted (`mk hosts grant`): a grant needs no
  * deploy.
@@ -130,8 +130,8 @@ export const CloudGames = Effect.fn(function* (options: {
 
   const deployed = yield* Effect.gen(function* () {
     const program = yield* bundle;
-    const paper = yield* versionsOf("paper-runtime");
-    const minestom = yield* versionsOf("minestom-runtime");
+    const paper = yield* versionsOf("paper");
+    const minestom = yield* versionsOf("minestom");
     const resolve = yield* Images.resolver(0);
     const image = yield* resolve(runtime);
     return { program, versions: { paper, minestom }, image };

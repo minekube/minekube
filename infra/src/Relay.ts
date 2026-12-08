@@ -32,7 +32,7 @@ export const RelayAccounts = Effect.fn(function* (options: {
 });
 
 /**
- * A public relay (`apps/relay`) in a Kubernetes cluster: Java players reach `<network>.<domain>` on port 25565,
+ * A public relay (`apps/platform/relay`) in a Kubernetes cluster: Java players reach `<network>.<domain>` on port 25565,
  * connectors reach its iroh relay over HTTPS at `https://<host>`, with a certificate the relay gets from Let's
  * Encrypt itself. It runs in the node's network, so 25565, 443 and 80 are the node's own ports and nothing sits in
  * between; one relay per address of a node, replaced (never rolled) on a change, as two cannot hold the same ports.

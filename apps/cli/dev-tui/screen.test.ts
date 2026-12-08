@@ -1,0 +1,112 @@
+/**
+ * The full-screen view drawn by OpenTUI in memory, at the sizes a terminal often has (80×24, 100×30, 160×50), in each
+ * state a person sees: starting, the stack applying, running, a failed save, the console, and a terminal too small. Each frame is a snapshot, so a change to the view shows as text; and no row may spill past the screen.
+ */
+import { describe, expect, test } from "bun:test";
+import { Array, Effect, Layer, Stream, String } from "effect";
+import { OpenTuiTest } from "@effect/ui-opentui/testing";
+import type { DevEvent } from "../dev-events.ts";
+import { Acts } from "./act.ts";
+import { applyingFirst, buildFailed, noon, props, running, starting } from "./fixtures.ts";
+import { Message, type Model, type Props } from "./model.ts";
+import { DevFeed, DevScreen } from "./screen.ts";
+
+type App = OpenTuiTest.MountedApp<Model, Message, Props>;
+
+const sizes = [
+  { columns: 80, rows: 24 },
+  { columns: 100, rows: 30 },
+  { columns: 160, rows: 50 },
+] as const;
+
+/** The view, fed `events`, after `steps`; its frame. */
+const frame = ({ events, size, steps = () => Effect.void }: {
+  readonly events: ReadonlyArray<DevEvent>;
+  readonly size: { readonly columns: number; readonly rows: number };
+  readonly steps?: (app: App) => Effect.Effect<void>;
+}) =>
+  Effect.gen(function* () {
+    const app = yield* OpenTuiTest.mount(DevScreen, props(size), { width: size.columns, height: size.rows });
+    yield* app.settle;
+    yield* steps(app);
+    yield* app.settle;
+    return yield* app.render;
+  }).pipe(
+    Effect.scoped,
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test is an entry point.
+    Effect.provide([
+      Layer.succeed(DevFeed, Stream.fromIterable(Array.map(events, (event, index) => Message.Event({ event, at: noon + index * 1000 })))),
+      Acts.toLayer(() => Stream.empty),
+    ]),
+  );
+
+/** Every row of `text` as wide as the screen, none wider. */
+const fits = (text: string, columns: number) => Array.every(String.split(text, "\n"), (line) => Bun.stringWidth(line) <= columns);
+
+const press = (key: string) => (app: App) => Effect.andThen(app.pressKey(key), app.settle);
+
+describe.each(sizes)("the view at $columns columns, $rows rows", (size) => {
+  test("starting", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const text = yield* frame({ events: starting, size });
+      expect(fits(text, size.columns)).toBe(true);
+      expect(text).toContain("mk dev");
+      expect(text).toContain("Waiting for the stack's first plan");
+      expect(text).toMatchSnapshot();
+    })));
+
+  test("running", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const text = yield* frame({ events: running, size });
+      expect(fits(text, size.columns)).toBe(true);
+      expect(text).toContain("localhost:26065");
+      expect(text).toContain("Swapped game 9c8b7a65 into tui-game/main");
+      // A client's routine line is not in All.
+      expect(text).not.toContain("Reloading ResourceManager");
+      expect(text).toMatchSnapshot();
+    })));
+
+  test("the stack applying", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const text = yield* frame({ events: applyingFirst, size });
+      expect(fits(text, size.columns)).toBe(true);
+      expect(text).toContain("Applying 4 changes to the stack");
+      expect(text).toMatchSnapshot();
+    })));
+
+  test("a save that failed", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const text = yield* frame({ events: buildFailed, size });
+      expect(fits(text, size.columns)).toBe(true);
+      expect(text).toContain("game failed");
+      expect(text).toMatchSnapshot();
+    })));
+
+  test("console", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const text = yield* frame({
+        events: running,
+        size,
+        steps: (app) => Effect.gen(function* () {
+          yield* press("/")(app);
+          yield* app.typeText("list");
+        }),
+      });
+      expect(fits(text, size.columns)).toBe(true);
+      expect(text).toContain("tui-game/main › list");
+      expect(text).toMatchSnapshot();
+    })));
+
+});
+
+describe("a small terminal", () => {
+  test.each([
+    { columns: 50, rows: 14 },
+    { columns: 30, rows: 8 },
+  ])("at $columns columns, $rows rows", (size) =>
+    Effect.runPromise(Effect.gen(function* () {
+      const text = yield* frame({ events: running, size });
+      expect(fits(text, size.columns)).toBe(true);
+      expect(text).toMatchSnapshot();
+    })));
+});

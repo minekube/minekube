@@ -1,0 +1,35 @@
+{
+  "name": "minekube-game",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "scripts": {
+    "dev": "mk dev",
+    "plan": "alchemy plan",
+    "deploy": "alchemy deploy",
+    "test": "bun test",
+    "check": "effect-tsgo --tsrs-lint oxlint --type-aware --type-check ."
+  },
+  "dependencies": {
+    "@minekube/alchemy": "file:./vendor/minekube-alchemy.tgz",
+    "@minekube/paper": "file:./vendor/minekube-paper.tgz",
+    "@minekube/paper-types": "file:./types/paper",
+    "@minekube/velocity": "file:./vendor/minekube-velocity.tgz",
+    "@minekube/velocity-types": "file:./types/velocity",
+    "alchemy": "2.0.0-beta.88",
+    "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.73.2",
+    "@minekube/oxlint": "file:./vendor/minekube-oxlint.tgz",
+    "@types/bun": "1.4.5",
+    "oxlint": "1.94.0",
+    "tsrs": "7.1.0-beta.tsrs3",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  },
+  "overrides": {
+    "@minekube/network": "file:./vendor/minekube-network.tgz",
+    "@minekube/runtime": "file:./vendor/minekube-runtime.tgz"
+  }
+}

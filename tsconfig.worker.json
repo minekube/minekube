@@ -1,7 +1,7 @@
 {
   // Cloudflare Workers, with the Workers types (`/// <reference types="@cloudflare/workers-types" />` in each Worker's
-  // entry) instead of the DOM's, and the vite.config.ts files that load Cloudflare's plugin, whose types bring them too.
-  // Bun's types for those configuration files, which run in Node or Bun.
+  // entry) instead of the DOM's, and the stacks that import a Worker, whose types bring them too.
+  // Bun's types for those stacks, which run in Bun.
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "lib": ["ES2024"],
@@ -9,7 +9,7 @@
   },
   "include": [
     "examples/*/worker/**/*.ts",
-    "examples/friends/vite.config.ts"
+    "examples/friends/alchemy.run.ts"
   ],
   "exclude": [
     "examples/*/worker/**/*.test.ts"

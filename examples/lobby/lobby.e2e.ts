@@ -7,11 +7,13 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
-import { buildBundle, defaultNetwork, installProxyBundle, projectBundle } from "@minekube/cli/dev";
+import { defaultNetwork, installProxyBundle } from "@minekube/cli/dev";
+import * as Vite from "@minekube/alchemy/Vite";
 import { gradleProperties } from "@minekube/cli/properties";
 import { rcon } from "@minekube/cli/rcon";
 import { devNetwork, readProperties } from "@minekube/cli/server";
 import { describe, expect, test } from "bun:test";
+import { lobbyBundle } from "./test/bundle.ts";
 import { Array, Clock, Console, Effect, FileSystem, Layer, Option, Order, Path, Record, Schedule, Schema, String } from "effect";
 import { Digest } from "effect/crypto";
 import { FetchHttpClient, HttpRouter } from "effect/http";
@@ -73,7 +75,7 @@ const plays = (version: string) =>
 
     // Revision one, installed as `mk dev` does.
     const project = import.meta.dir;
-    const first = yield* projectBundle(project, id);
+    const first = yield* lobbyBundle(project);
     const revision = (bundle: string) => String.slice(new Bun.CryptoHasher("sha256").update(bundle).digest("hex"), 0, 8);
     const proxyLogStart = yield* Effect.map(read(proxyLog), String.length);
     yield* installProxyBundle(proxy, id, first);
@@ -96,7 +98,7 @@ const plays = (version: string) =>
       yield* fs.makeDirectory(path.dirname(entry), { recursive: true });
       const literal = yield* stringLiteral(command);
       yield* fs.writeFileString(entry, `import { run } from "../client/command.ts";\nexport default run(${literal});\n`);
-      const bundle = yield* buildBundle(project, entry, "@minekube/client/prelude");
+      const bundle = yield* Vite.bundle({ root: project, entry, prelude: "@minekube/client/prelude" });
       yield* api.bundles.install({ params: { name: player, bundle: "command" }, payload: `${bundle}\n// step ${++steps}\n` });
     });
     const chat = (text: string) => until(`chat: ${text}`, Effect.map(read(clientLog), (log) => String.includes(log, `[CHAT] ${text}`) || undefined));
@@ -170,7 +172,7 @@ const plays = (version: string) =>
 
 describe("the lobby", () =>
   Effect.runPromise(Effect.gen(function* () {
-    const { minecraftVersion: pinned } = yield* gradleProperties("fabric-runtime", ["minecraftVersion"]);
+    const { minecraftVersion: pinned } = yield* gradleProperties("fabric", ["minecraftVersion"]);
     const context = yield* Effect.context<BunServices.BunServices>();
     const run = Effect.runPromiseWith(context);
     for (const version of [pinned]) {

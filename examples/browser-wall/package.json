@@ -4,21 +4,23 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "bun ../../tools/minekube-cli/cli.ts dev .",
-    "build": "bun ../../tools/minekube-cli/cli.ts build .",
+    "dev": "alchemy dev",
+    "plan": "alchemy plan",
+    "deploy": "alchemy deploy",
     "test": "bun test"
   },
   "dependencies": {
+    "@minekube/alchemy": "workspace:*",
     "@minekube/client": "workspace:*",
     "@minekube/paper": "workspace:*",
     "@minekube/minecraft-types": "workspace:*",
     "@minekube/paper-types": "workspace:*",
+    "alchemy": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/platform-bun": "catalog:",
     "@minekube/cli": "workspace:*",
-    "@minekube/vite": "workspace:*",
     "vite": "catalog:"
   }
 }

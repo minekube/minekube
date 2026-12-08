@@ -104,7 +104,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           # Velocity owns the console and stops on its end; keep its stdin open.
-          (tail -f /dev/null | bun tools/minekube-cli/cli.ts server --network --accept-eula > "$RUNNER_TEMP/logs/network.log" 2>&1 &)
+          (tail -f /dev/null | bun apps/cli/cli.ts server --network --accept-eula > "$RUNNER_TEMP/logs/network.log" 2>&1 &)
           for port in 25577 25580 25581; do
             timeout 600 bash -c "until (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null; do sleep 2; done" \
               || { tail -n 200 "$RUNNER_TEMP/logs/network.log"; exit 1; }

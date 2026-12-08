@@ -1,0 +1,12 @@
+# @minekube/permissions
+
+A Zanzibar-style relationship-based permission engine, generic and Effect-native, for Cloudflare Workers and Durable Objects (no Node APIs, no external service). It is the engine and its storage contracts only; what a model says about Minekube lives with the API that uses it.
+
+- `Model`: the model as typed TypeScript (no DSL): object types with relations, each a `direct` list of subject types (`user`, `group#member`, `user:*`), `computed`, `through` (tuple-to-userset), `union`, `intersection`, `exclusion`. A tuple or check the model does not allow does not compile (`test/Model.test.ts` pins the errors).
+- `Ref`, `Tuple`: ids and tuples as Schemas (`type:id`, `type:id#relation`, `type:*`).
+- `TupleStore`: where tuples live. `Shard` is the store of the objects it owns (one Durable Object's); `TupleStore.shard(object)` routes an object to its shard, a pluggable function. `ReverseIndex` and `Outbox` derive the cross-object index `listObjects` reads: the owning shard writes an outbox row in the same transaction as the tuple, `Outbox.drain` delivers to the index, which applies each entry once (per-source watermark), so delivery is at-least-once and idempotent.
+- `Memory`, `Sqlite`: the implementations. `Sqlite` needs only `{ sql.exec(...).toArray()/one(), transactionSync }`, which Durable Object `ctx.storage` and the `bun:sqlite` adapter in `test/BunDatabase.ts` both satisfy. It counts rows (`stats`), caches whole objects (bounded), batches writes; the header of `Sqlite.ts` justifies every index and says what a write costs.
+- `Engine`: `Engine.make(model)` gives the typed `check`, `checkMany`, `listObjects`, `listSubjects`, `read` and `write`, plus `untyped` for ids that arrive as text. Contextual tuples (`options.contextual`) hold for one call and are never stored. Bounded by `Limits` (depth, store reads, concurrency, results, writes, tuples per object read). Check reads the owning shards only, so a revoke is immediate; the index may lag a grant.
+- `Check.ts`, `List.ts`: the evaluation (one read per object visited, cycle cut, short-circuit, memo of settled results) and the reverse expansion.
+
+Test with `bun test packages/platform/permissions` (properties use Effect's own `Arbitrary`); `bun run check` covers lint and types. Tests return `Effect.runPromise(Effect.gen(...))` and assert through `is`, `fails` and `matches` in `test/support.ts`.

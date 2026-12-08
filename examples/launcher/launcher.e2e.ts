@@ -6,8 +6,9 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
-import { buildBundle, defaultServer } from "@minekube/cli/dev";
-import { devAddresses } from "@minekube/vite/DevSlot";
+import { defaultServer } from "@minekube/cli/dev";
+import * as Vite from "@minekube/alchemy/Vite";
+import { devAddresses } from "@minekube/alchemy/DevSlot";
 import { expect, test } from "bun:test";
 import { Array, Clock, Effect, FileSystem, Layer, Path, Schema, Stream, String } from "effect";
 import { Digest } from "effect/crypto";
@@ -53,7 +54,7 @@ const launched = Effect.gen(function* () {
   const path = yield* Path.Path;
   const started = yield* Clock.currentTimeMillis;
   const project = import.meta.dir;
-  const bot = yield* buildBundle(project, path.join(project, "client/bot.ts"), "@minekube/client/prelude");
+  const bot = yield* Vite.bundle({ root: project, entry: path.join(project, "client/bot.ts"), prelude: "@minekube/client/prelude" });
   const api = yield* HttpApiClient.make(Api);
   const dev = yield* devAddresses;
   yield* api.clients.create({ payload: { name: "Bot", server: `localhost:${dev.server.port}`, bundles: { "launcher-bot": bot } } });

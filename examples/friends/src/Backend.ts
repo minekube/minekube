@@ -1,4 +1,5 @@
-import { Instance } from "@minekube/paper";
+import * as Minekube from "@minekube/alchemy";
+import { friendsWorker } from "../worker/Reference.ts";
 import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Ref, Schema, Scope, String } from "effect";
 import { RpcClient, type RpcClientError, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
@@ -131,9 +132,27 @@ export const layerAt = <R>(url: string, token: Effect.Effect<string>, online: Ef
     return calls(Effect.map(Ref.get(current), ({ client }) => client));
   }));
 
-/** The backend at the Worker's `url`, with this server's instance tokens for that URL, announcing the players `online` gives. */
-export const layer = <R>(url: string, online: Effect.Effect<ReadonlyArray<Here>, never, R>) =>
-  layerAt(url, Instance.token({ audience: url }).pipe(
+/**
+ * Where the friends backend is, and this server's tokens for it: what the lobby needs from whoever deploys it. A
+ * token names the backend's URL as its audience, so it opens that backend only.
+ */
+export class BackendEndpoint extends Context.Service<BackendEndpoint, {
+  readonly url: string;
+  readonly token: Effect.Effect<string, Minekube.TokenUnavailable>;
+}>()("@minekube/example-friends/Backend/BackendEndpoint") {}
+
+/**
+ * This project's friends Worker as the endpoint. A binding: deployed, the Worker trusts the servers of the network
+ * the lobby goes to (`Minekube.TrustServers` on its side); on the server, its URL and the server's instance tokens
+ * for it (`Minekube.ServerTokenInstance`: the connector's).
+ */
+export const FriendsWorkerEndpoint = Layer.effect(BackendEndpoint, Minekube.ServerToken(friendsWorker)).pipe(
+  Layer.provide(Minekube.ServerTokenInstance),
+);
+
+/** The backend at the endpoint, announcing the players `online` gives. */
+export const layer = <R>(endpoint: BackendEndpoint["Service"], online: Effect.Effect<ReadonlyArray<Here>, never, R>) =>
+  layerAt(endpoint.url, endpoint.token.pipe(
     Effect.tapError((error) => Effect.logWarning(`Friends: ${error.message}`)),
     Effect.orElseSucceed(() => ""),
   ), online).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal));
