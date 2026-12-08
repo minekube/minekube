@@ -64,6 +64,13 @@ const freeGrant = { grant: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 20
 const freeHosting: Readonly<Record<string, boolean>> = { staging: true, prod: true };
 
 /**
+ * Whether the stage's `mk-admin` is an admin of the API whatever its roles say (the operator role `recovery`), per stage:
+ * only for the deploy that gives the stage's admins back, as when the cluster's keys the OIDC rule `MkAdmin` holds are
+ * gone (infra/AGENTS.md, "Landing the Alchemy rebuild"). Off otherwise: `mk-admin` is an admin by `MkAdmin`.
+ */
+const adminRecovery: Readonly<Record<string, boolean>> = {};
+
+/**
  * What a server of a network whose egress is limited gets, every free network's: 2 cores at most, and 10 Mbit/s out
  * to the internet. The web's ports only, besides DNS and the relay, by the traffic policy (`src/CloudGamesPolicies.ts`).
  */
@@ -118,7 +125,7 @@ export default Alchemy.Stack(
         Effect.gen(function* () {
           const domain = domainOf(stage);
           const api = apiHostOf(stage);
-          const operators = yield* Cluster.operators({ namespace: namespaceOf(stage), audience: `https://${api}` });
+          const operators = yield* Cluster.operators({ namespace: namespaceOf(stage), audience: `https://${api}`, recovery: adminRecovery[stage] === true });
           const operatorsJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(operators).pipe(Effect.orDie);
           // Anyone's code runs on the free grant: only where it is turned on, and the cluster's Cilium is set to hold the
           // servers' bandwidth, as its ConfigMap says (read only); the deploy asks its agent too (`BandwidthChecked`).

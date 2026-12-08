@@ -7,13 +7,13 @@
  * routes), `join` (who may bring a server in: an OIDC rule, or another network's servers), `allocator` (an admin is
  * one: ensure, set and delete managed instances), `uses` (the hosts it chooses to run its instances: its half of a
  * host's grant, which is data and never a tuple) and `instance` (its member servers, which no tuple holds). A host has
- * an `owner`, an account: who writes its grants, enrolls and revokes its key. The API has `admin`,
- * `login_server` (which servers may hand out login codes) and `operator` (the deployment's own admins, which no tuple
- * holds either).
+ * an `owner`, an account: who writes its grants, enrolls and revokes its key. The API has `admin`, only for OIDC rules
+ * (an account signs in by a login server's code, so a login server would vouch for an admin), and `login_server`
+ * (which servers may hand out login codes).
  *
  * Stored tuples are decisions only: who was given a role. What a token proves holds for the one request, as contextual
  * tuples: the member server that signed it (`network:<n>#instance@instance:<id>`), the OIDC rules it matches
- * (`oidc_rule:<n>/<id>#match@principal:token`) and the operator it is (`api:self#operator@principal:token`). A network's
+ * (`oidc_rule:<n>/<id>#match@principal:token`). A network's
  * tuples live in its own Durable Object, written in the same transaction as the state they belong to; the API's in the
  * `Accounts` object, which also holds the reverse index of who owns which network or host, fed from their outboxes;
  * a host's in its own `Hosts` object.
@@ -42,8 +42,7 @@ export const model = Model.make({
     instance: direct("instance"),
   },
   api: {
-    operator: direct("principal"),
-    admin: union(computed("operator"), direct("account", "oidc_rule#match")),
+    admin: direct("oidc_rule#match"),
     login_server: direct("network#instance"),
   },
 });
@@ -80,7 +79,7 @@ export const rolesOf = (scope: Scope): ReadonlyArray<Role> =>
 /** The kinds of subject a role takes, as every surface writes them (`account:`, `oidc:`, `servers:`, `host:`). */
 const takes = (scope: Scope, role: Role): ReadonlyArray<"account" | "oidc" | "servers" | "host"> => {
   if (scope._tag === "Host") return ["account"];
-  if (scope._tag === "Api") return role === "admin" ? ["account", "oidc"] : ["servers", "oidc"];
+  if (scope._tag === "Api") return role === "admin" ? ["oidc"] : ["servers"];
   switch (role) {
     case "owner":
       return ["account"];
@@ -214,7 +213,7 @@ export const plan: {
 
 // What a token proves, for the one call.
 
-/** Who a token is, as a subject of a check: it holds what the rules it matches give (`matches`) and what its operator is. */
+/** Who a token is, as a subject of a check: it holds what the rules it matches give (`matches`). */
 export const principal = "principal:token";
 
 /** The facts a token proves, as contextual tuples: the OIDC rules of `scope` it matches. */
@@ -223,9 +222,6 @@ export const matches: {
   (scope: Scope, ids: ReadonlyArray<string>): ReadonlyArray<Tuple.TupleText>;
 } = dual(2, (scope: Scope, ids: ReadonlyArray<string>): ReadonlyArray<Tuple.TupleText> =>
   Array.map(ids, (id) => ({ object: ruleObject(scope, id), relation: "match", subject: principal })));
-
-/** The fact that a token belongs to an operator of the deployment who may do anything until the API's admins are tuples. */
-export const operator: ReadonlyArray<Tuple.TupleText> = [{ object: apiObject, relation: "operator", subject: principal }];
 
 /** The facts a member server proves by its signature: it is an instance of its network. */
 export const memberOf: {

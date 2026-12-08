@@ -141,14 +141,6 @@ const throttleLimit = 100;
 const throttlePeriod = 10;
 
 /**
- * Tokens an OIDC rule's check refused, per address, in this isolate: past `refusedTokensMax` in `throttlePeriod`
- * seconds, the address's next tokens are refused before any is checked, so tokens that never check out cost the API
- * nothing. A token that checks out never counts.
- */
-const refusedTokens = new Map<string, { readonly count: number; readonly since: number }>();
-const refusedTokensMax = 20;
-
-/**
  * Requests for players' networks (`GET /v1/logins/:player`) one login server may make per `throttlePeriod` seconds
  * in all: a hub asks for each player who joins and every few seconds for each who logs in to mk.
  */
@@ -2772,6 +2764,17 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
               return { result: true, change: { adds: [], removes: owner === undefined ? [] : [{ role: "owner" as const, subject: owner }] } };
             })),
 
+        /** Forgets the id of a deleted host (its tombstone), so anyone may make a host of it: an admin's choice. */
+        hostForget: (host: string) =>
+          storage.transaction((txn) =>
+            Effect.gen(function* () {
+              const claim = yield* txn.get<HostClaim>(`hostclaim:${host}`);
+              if (claim?.deleted === undefined) return false;
+              yield* txn.delete(`hostclaim:${host}`);
+              return true;
+            })
+          ).pipe(Effect.orDie),
+
         /** The networks that use the host `host` (`uses`), from the index: what may hold a socket of it. */
         usersOfHost: (host: string) =>
           Effect.gen(function* () {
@@ -3301,13 +3304,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /** The instance that signed the request, as a member of the network it is in, or why it is none. */
     const member = Effect.flatMap(signer, memberOf);
 
-    const adminOperators = Array.filter(operators, (operator) => operator.role === "admin");
+    const adminOperators = Array.filter(operators, (operator) => operator.role === "admin" || operator.role === "recovery");
 
     /**
      * Who manages by a bearer token: an account by its access token (`mka_`), an operator the deployment names with
      * the role `admin` (who may do anything only until the API has an admin by role: it bootstraps the first, as
-     * `MINEKUBE_OPERATORS` promises, and is a token like any other after), or else a token of some other issuer, which
-     * the OIDC rules of the network or of the API decide (`proved`).
+     * `MINEKUBE_OPERATORS` promises, and is a token like any other after) or `recovery` (always), or else a token of
+     * some other issuer, which the OIDC rules of the network or of the API decide (`proved`).
      */
     const manager = (credential: string): Effect.Effect<Managing, Unauthorized> =>
       String.startsWith(credential, "mka_")
@@ -3317,9 +3320,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
           return { _tag: "Account" as const, player: account.player };
         })
         : Identity.trusted(credential, adminOperators).pipe(
-          Effect.andThen(inRuntime(accounts().apiAccess())),
-          Effect.map((grants): Managing =>
-            Array.some(grants, (grant) => grant.role === "admin") ? { _tag: "Token", credential: Redacted.make(credential) } : { _tag: "Operator" }),
+          // An operator is an admin until the API has one by role: an OIDC rule that is there and has `admin`.
+          Effect.andThen((trusted) =>
+            Array.some(trusted.rules, (rule) => rule.role === "recovery")
+              ? Effect.succeed<Managing>({ _tag: "Operator" })
+              : inRuntime(Effect.all([accounts().apiAccess(), accounts().apiRules()], { concurrency: 2 })).pipe(Effect.map(([grants, rules]): Managing => {
+                const ids = new Set(Array.map(rules, ({ id }) => `oidc:${id}`));
+                const byRole = Array.some(grants, (grant) => grant.role === "admin" && ids.has(grant.subject));
+                return byRole ? { _tag: "Token", credential: Redacted.make(credential) } : { _tag: "Operator" };
+              }))),
           Effect.orElseSucceed((): Managing => ({ _tag: "Token", credential: Redacted.make(credential) })),
         );
 
@@ -3567,39 +3576,22 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /** What a caller proves with a token of an issuer: the OIDC rules of `scope` it matches, the engine's subject for it and their ids. */
     const proved = (credential: Redacted.Redacted<string>, entries: ReadonlyArray<Roles.OidcRuleEntry>, scope: Access.Scope) =>
-      Effect.gen(function* () {
-        const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
-        const address = Option.getOrUndefined(Option.flatMapNullishOr(request, (each) => each.headers["cf-connecting-ip"]));
-        const now = yield* Clock.currentTimeMillis;
-        const refused = address === undefined ? undefined : refusedTokens.get(address);
-        const current = refused !== undefined && now - refused.since < throttlePeriod * 1000 ? refused : undefined;
-        if (current !== undefined && current.count >= refusedTokensMax) {
-          return yield* Identity.Untrusted.make({ reason: `Too many tokens from this address did not check out; try again in ${throttlePeriod} seconds` });
-        }
-        const { rules } = yield* Identity.trusted(Redacted.value(credential), Array.map(entries, Identity.tokenRule)).pipe(
-          Effect.tapError(() =>
-            Effect.sync(() => {
-              if (address === undefined) return;
-              if (refusedTokens.size >= 10_000) refusedTokens.clear();
-              refusedTokens.set(address, current === undefined ? { count: 1, since: now } : { count: current.count + 1, since: current.since });
-            })),
-        );
-        const ids = Array.map(rules, (rule) => rule.id);
-        return { who: { subject: Access.principal, contextual: Access.matches(scope, ids) } satisfies Access.Who, ids };
-      });
+      Identity.trusted(Redacted.value(credential), Array.map(entries, Identity.tokenRule)).pipe(
+        Effect.map(({ rules }) => {
+          const ids = Array.map(rules, (rule) => rule.id);
+          return { who: { subject: Access.principal, contextual: Access.matches(scope, ids) } satisfies Access.Who, ids };
+        }),
+      );
 
     /**
      * Whether the caller is an admin of the API (`api#admin`, the engine's check in the `Accounts` object): an operator the
-     * deployment names is one (the model's `operator`), an account if the role is given to it, a token of an issuer if an
-     * OIDC rule of the API covers it and has the role. Says why not, in words for the caller.
+     * deployment names until the API has an admin by role, a token of an issuer if an OIDC rule of the API covers it and
+     * has the role. Never an account: its session came from a login server's code, and a login server vouching for an
+     * admin would make whoever deploys to it one. Says why not, in words for the caller.
      */
     const isApiAdmin = (caller: (typeof Caller)["Service"]) =>
       Effect.gen(function* () {
         if (caller._tag === "Operator") return { admin: true as const, by: "admin" };
-        if (caller._tag === "Account") {
-          const admin = yield* accounts().apiAuthorize(["admin"], Access.account(caller.player.id));
-          return admin ? { admin: true as const, by: caller.player.name } : { admin: false as const, reason: "" };
-        }
         if (caller._tag === "Token") {
           const entries = yield* accounts().apiRules();
           const matched = yield* Effect.result(proved(caller.credential, entries, Access.apiScope));
@@ -3994,7 +3986,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return yield* Forbidden.make({ reason: `${params.host} is the host this API grants on its own: pick another id` });
             }
             // A host from before accounts has grants and no claim: the API keeps it, and only its admins give it an owner.
-            if (!admin && (yield* accounts().hostGet(params.host)) === undefined && (yield* hostIndexes.getByName(params.host).networkNames()).length > 0) {
+            const indexed = yield* hostIndexes.getByName(params.host).networkNames();
+            const users = yield* accounts().usersOfHost(params.host);
+            if (!admin && (yield* accounts().hostGet(params.host)) === undefined && (indexed.length > 0 || users.length > 0)) {
               return yield* Forbidden.make({ reason: `${params.host} is a host this API keeps: pick another id` });
             }
             // An account makes its own; an operator's host has no owner until an admin names one, which is also the one
@@ -4021,6 +4015,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // instances on the host), then what the host holds, and last the id: a delete that stops midway is run again.
         .handle("delete", ({ params }) =>
           Effect.gen(function* () {
+            // A deleted host's id stays its owner's; an admin's delete of it frees it.
+            const { admin } = yield* Effect.flatMap(Manager, isApiAdmin);
+            if (admin && (yield* accounts().hostForget(params.host))) return;
             yield* hostManager(params.host);
             const index = hostIndexes.getByName(params.host);
             yield* index.revokeKey();
@@ -4209,14 +4206,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     const login = HttpApiBuilder.group(MinekubeApi, "login", (handlers) =>
       handlers
-        .handle("login", ({ payload }) =>
-          Effect.gen(function* () {
-            // A login server vouches for players; one that vouched for an admin of the API would make its deployers admins.
-            if (yield* accounts().apiAuthorize(["admin"], Access.account(payload.id))) {
-              return yield* Forbidden.make({ reason: "No login code for an admin of this API: an admin signs in with a token of an OIDC rule of the API (MINEKUBE_API_TOKEN)" });
-            }
-            return yield* accounts().login(payload);
-          }))
+        .handle("login", ({ payload }) => accounts().login(payload))
         .handle("player", ({ params }) =>
           Effect.gen(function* () {
             const { subject } = yield* LoginServer;
@@ -4371,9 +4361,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
             const asked = { adds: payload.adds ?? [], removes: payload.removes ?? [] };
             const roles = Array.filter([...asked.adds, ...asked.removes], (grant) => grant.role !== "admin" && grant.role !== "login_server");
             if (roles.length > 0) return yield* BadRequest.make({ reason: `${roles[0]?.role ?? ""} is no role of the API: admin, login_server` });
-            // A login server is a network's server, which its signature proves: no OIDC rule's token holds the role.
-            const notServers = Array.findFirst(asked.adds, (grant) => grant.role === "login_server" && !String.startsWith(grant.subject, "servers:"));
-            if (Option.isSome(notServers)) return yield* BadRequest.make({ reason: `login_server is for a network's servers (servers:<network>), not ${notServers.value.subject}` });
             yield* known(asked.adds);
             const result = yield* accounts().apiChange(asked);
             if (result._tag !== "Changed") return yield* refusedChange(result);

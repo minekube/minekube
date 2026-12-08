@@ -259,34 +259,46 @@ describe("OIDC rules", () => {
 });
 
 describe("roles of the API", () => {
-  test("are the admins' to read and change, and a stranger's to ask nothing of", () =>
+  test("are the admins' to read and change, and a stranger's to ask nothing of; an admin is an OIDC rule, never an account, and ends the operators' bootstrap", () =>
     run(Effect.gen(function* () {
-      const { admin, account, named } = yield* setup;
+      const { admin, account, as, named } = yield* setup;
       const alex = yield* account(alexId, "Alex");
       const refused = yield* Effect.flip(alex.apiAccess.list());
       expect(refused._tag).toBe("Forbidden");
       const noRule = yield* Effect.flip(alex.apiAccess.rules());
       expect(noRule._tag).toBe("Forbidden");
-      // The API's admins are the operators and what a tuple gives: an account is one once given.
-      const before = yield* Effect.flip(alex.apiAccess.change({ payload: { adds: [{ role: "admin", subject: `account:${alexId}` }] } }));
-      expect(before._tag).toBe("Forbidden");
-      yield* admin.apiAccess.change({ payload: { adds: [{ role: "admin", subject: `account:${alexId}` }] } });
-      const now = yield* alex.apiAccess.list();
-      expect(Array.map(now.grants, (grant) => `${grant.role} ${grant.subject}`)).toContain(`admin account:${alexId}`);
-      // Servers of a network are login servers; an account is not, and an owner role is no role of the API.
+      // An account is never an admin of the API: its session came from a login server's code.
+      const accountAdmin = yield* Effect.flip(admin.apiAccess.change({ payload: { adds: [{ role: "admin", subject: `account:${alexId}` }] } }));
+      expect(accountAdmin._tag).toBe("BadRequest");
+      // An admin by role is an OIDC rule of the API, which must be there.
+      const missing = yield* Effect.flip(admin.apiAccess.change({ payload: { adds: [{ role: "admin", subject: "oidc:deploy" }] } }));
+      expect(missing._tag).toBe("BadRequest");
+      const issuer = yield* ci;
+      yield* admin.apiAccess.setRule({ params: { id: "deploy" }, payload: { issuer: issuer.issuer, audience: "minekube", subject: "repo:acme/infra:ref:main", jwks: issuer.jwks } });
+      yield* admin.apiAccess.change({ payload: { adds: [{ role: "admin", subject: "oidc:deploy" }] } });
+      const signed = yield* issuer.token("repo:acme/infra:ref:main");
+      const deployer = yield* as(signed);
+      const now = yield* deployer.apiAccess.list();
+      expect(Array.map(now.grants, (grant) => `${grant.role} ${grant.subject}`)).toContain("admin oidc:deploy");
+      // From now on the operator, which set the API up, is no admin.
+      expect((yield* Effect.flip(admin.apiAccess.list()))._tag).toBe("Forbidden");
+      // Servers of a network are login servers; an account or a rule is not, and an owner role is no role of the API.
       const server = `servers:${named("hub")}`;
-      const wrong = yield* Effect.flip(alex.apiAccess.change({ payload: { adds: [{ role: "login_server", subject: `account:${alexId}` }] } }));
-      expect(wrong._tag).toBe("BadRequest");
-      const notOurs = yield* Effect.flip(alex.apiAccess.change({ payload: { adds: [{ role: "owner", subject: `account:${alexId}` }] } }));
+      for (const subject of [`account:${alexId}`, "oidc:deploy"]) {
+        const wrong = yield* Effect.flip(deployer.apiAccess.change({ payload: { adds: [{ role: "login_server", subject }] } }));
+        expect(wrong._tag).toBe("BadRequest");
+      }
+      const notOurs = yield* Effect.flip(deployer.apiAccess.change({ payload: { adds: [{ role: "owner", subject: `account:${alexId}` }] } }));
       expect(notOurs._tag).toBe("BadRequest");
-      yield* alex.apiAccess.change({ payload: { adds: [{ role: "login_server", subject: server }] } });
-      const check = yield* alex.apiAccess.check({ query: { role: "login_server", subject: server } });
+      yield* deployer.apiAccess.change({ payload: { adds: [{ role: "login_server", subject: server }] } });
+      const check = yield* deployer.apiAccess.check({ query: { role: "login_server", subject: server } });
       expect(check.allowed).toBe(true);
-      // Take it back: the admin role of an account that is no one's last.
-      const taken = yield* alex.apiAccess.change({ payload: { removes: [{ role: "login_server", subject: server }, { role: "admin", subject: `account:${alexId}` }] } });
+      // Take it all back: with no admin rule left, the operator is one again.
+      const taken = yield* deployer.apiAccess.change({ payload: { removes: [{ role: "login_server", subject: server }, { role: "admin", subject: "oidc:deploy" }] } });
       expect(taken.removed.length).toBe(2);
-      const after = yield* Effect.flip(alex.apiAccess.list());
-      expect(after._tag).toBe("Forbidden");
+      expect((yield* Effect.flip(deployer.apiAccess.list()))._tag).toBe("Forbidden");
+      const back = yield* admin.apiAccess.list();
+      expect(Array.filter(back.grants, (grant) => grant.role === "admin")).toEqual([]);
     })), 120_000);
 
   test("find an account by its Minecraft name, for the names `mk access` takes", () =>

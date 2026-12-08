@@ -44,12 +44,12 @@ const ask = Effect.fn("ask")(function* (method: "GET" | "POST" | "DELETE", path:
   const server = yield* DevServer;
   const client = yield* HttpClient.HttpClient;
   const control = yield* server.control;
-  if (Option.isNone(control)) return yield* NoDevServerError.make({ reason: "mk server has not started here: it leaves the token of its profiler endpoint when it does" });
+  if (Option.isNone(control)) return yield* NoDevServerError.make({ reason: "no dev server of this slot has started: mk server, or mk dev's first server, leaves the token of its profiler endpoint when it does" });
   const request = HttpClientRequest.make(method)(`${control.value.url}${path}`).pipe(
     HttpClientRequest.setHeader("authorization", `Bearer ${Redacted.value(control.value.token)}`),
   );
   const response = yield* client.execute(request).pipe(
-    Effect.mapError(() => NoDevServerError.make({ reason: `nothing answers at ${control.value.url}: the dev server is not running, or runs without the profiler endpoint (an older runtime)` })),
+    Effect.mapError(() => NoDevServerError.make({ reason: `nothing answers at ${control.value.url}: the dev server is not running, or runs without the profiler endpoint (an older runtime, or mk server and mk dev on the same slot, whose one endpoint the first took)` })),
   );
   const body = yield* response.arrayBuffer.pipe(
     Effect.mapBoth({
@@ -57,7 +57,7 @@ const ask = Effect.fn("ask")(function* (method: "GET" | "POST" | "DELETE", path:
       onFailure: () => NoDevServerError.make({ reason: `the answer from ${control.value.url} was cut short` }),
     }),
   );
-  if (response.status === 401) return yield* NoDevServerError.make({ reason: "the dev server refused the token: it started again after the token file was read; try again" });
+  if (response.status === 401) return yield* NoDevServerError.make({ reason: "the dev server refused the token: it started again after the token file was read (try again), or mk server and mk dev run on the same slot, whose one endpoint and token file are the first's (run one per slot)" });
   if (response.status !== 200) return yield* ProfilerRefused.make({ reason: `${response.status}: ${decoder.decode(body)}` });
   return body;
 });

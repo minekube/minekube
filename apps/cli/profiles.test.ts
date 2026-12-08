@@ -144,7 +144,7 @@ describe("the daemon's profiler", () => {
       Effect.gen(function* () {
         const none = yield* api.profiles.status().pipe(Effect.flip);
         expect(none._tag).toBe("NoDevServer");
-        expect(none._tag === "NoDevServer" && none.reason).toContain("mk server has not started here");
+        expect(none._tag === "NoDevServer" && none.reason).toContain("no dev server of this slot has started");
       })));
 
   test("says so too where the runtime refuses the token, a server that started again", () =>

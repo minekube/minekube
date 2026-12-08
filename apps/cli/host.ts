@@ -683,7 +683,15 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
       const profiler = options.development?.profiler;
       const profiles = profiler !== undefined && (profiled === undefined || profiled.key === key);
       if (profiles) profiled = { key, start };
-      const profilerEnvironment = profiles ? yield* profiler : {};
+      // Without its token file the server starts all the same, with no profiler endpoint.
+      const profilerEnvironment = profiles
+        ? yield* profiler.pipe(Effect.catch((error) =>
+          Effect.gen(function* () {
+            if (profiled?.start === start) profiled = undefined;
+            yield* Console.error(`${key} starts without the profiler endpoint: ${error.reason}`);
+            return {};
+          })))
+        : {};
       // A login server: its network is the API's login server by a role, which mk (the local API's admin) gives.
       const loggingIn = Option.match(grant.loginApi, {
         onNone: () => Effect.succeed(grant.environment),

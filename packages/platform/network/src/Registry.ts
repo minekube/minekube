@@ -169,13 +169,15 @@ const tokenRule = {
 };
 
 /**
- * What the API's deployment wires in (`MINEKUBE_OPERATORS`): who may run its relays (`relay`) and, until the first
- * admin has made others, manage everything (`admin`): tokens of an issuer. A host that runs managed instances is none:
+ * What the API's deployment wires in (`MINEKUBE_OPERATORS`): who may run its relays (`relay`), manage everything until
+ * an OIDC rule of the API has the role `admin` (`admin`, which sets the API up), and manage everything whatever the
+ * roles say (`recovery`, which a deployment names only for the deploy that gives its admins back, as when the keys an
+ * admin rule holds are gone): tokens of an issuer. A host that runs managed instances is none:
  * it is owned by an account and shows tokens its own key signed (`Hosts.ts`). A deployed API gets them from its stage, e.g. the service accounts of the
  * cluster its relay runs in; locally `mk` is the issuer. No static token is ever one of them. Who may vouch for a
  * Minecraft player (`api#login_server`) and every other right is a role (`Access.ts`), never an operator.
  */
-export const Operator = Schema.Struct({ role: Schema.Literals(["relay", "admin"]), ...tokenRule }).annotate({ identifier: "Operator" });
+export const Operator = Schema.Struct({ role: Schema.Literals(["relay", "admin", "recovery"]), ...tokenRule }).annotate({ identifier: "Operator" });
 export type Operator = typeof Operator.Type;
 
 /** `MINEKUBE_OPERATORS`, the API's operators as JSON. */

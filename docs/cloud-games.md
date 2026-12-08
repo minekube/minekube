@@ -201,7 +201,7 @@ Der Host weist sich mit einem eigenen Ed25519-Schlüssel aus; der private Teil v
 - **Ausweisen:** Jede Anfrage und jeder Socket zeigt ein JWT, das der Schlüssel eben signiert hat (`kid`, `iss` und `sub` sind die Host-ID, `aud` der Ursprung der API, `iat` und `exp` Pflicht, höchstens 10 Minuten, der Host signiert 2). Die API liest den Schlüssel bei jeder Anfrage aus dem `Hosts`-Objekt, nie aus einem Cache: Ein entzogener Schlüssel wirkt sofort (`DELETE /v1/hosts/:host/key`), und die Sockets des Hosts schließen.
 - **Wechseln:** `PUT /v1/hosts/self/key` mit dem alten Schlüssel und einem Beweis des neuen; der alte gilt sofort nicht mehr. Ein verlorener Schlüssel wird durch Entziehen und einen neuen Code ersetzt.
 
-Löschen eines Hosts zieht erst den Schlüssel, nimmt dann jede Freigabe des Hosts (die Instanzen darauf stoppen), vergisst, was der Host hält, und schließt seine Sockets in jedem Network, das ihn nutzt; Volumes und Konfiguration auf dem Host löscht es nie. Die ID bleibt seinem Eigentümer: Networks, die ihn nutzten, nennen diesen Host, also bekommt kein anderer sie und erbt damit kein `uses` und keine Instanzen; der Eigentümer legt ihn wieder an.
+Löschen eines Hosts zieht erst den Schlüssel, nimmt dann jede Freigabe des Hosts (die Instanzen darauf stoppen), vergisst, was der Host hält, und schließt seine Sockets in jedem Network, das ihn nutzt; Volumes und Konfiguration auf dem Host löscht es nie. Die ID bleibt seinem Eigentümer: Networks, die ihn nutzten, nennen diesen Host, also bekommt kein anderer sie und erbt damit kein `uses` und keine Instanzen; der Eigentümer legt ihn wieder an. Ein Admin der API gibt die ID frei, indem er sie noch einmal löscht.
 
 ### Freigaben und Limits: Einwilligung von beiden Seiten
 

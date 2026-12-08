@@ -141,8 +141,9 @@ export class HostsApi extends HttpApiGroup.make("hosts")
   .add(HttpApiEndpoint.put("put", "/v1/hosts/:host", { params: at, payload: HostRequest, success: HostRecord, error: [BadRequest, Conflict, Forbidden] }))
   .add(HttpApiEndpoint.get("get", "/v1/hosts/:host", { params: at, success: HostRecord, error: [NotFound, Forbidden] }))
   /**
-   * Deletes the host: its grants are revoked, so its networks' instances on it stop, its key and any code are gone, and
-   * its id is free. Volumes and configuration are never deleted.
+   * Deletes the host: its grants are revoked, so its networks' instances on it stop, and its key and any code are gone.
+   * Its id stays its owner's, who may make it again; an admin's delete of that id frees it for anyone. Volumes and
+   * configuration are never deleted.
    */
   .add(HttpApiEndpoint.delete("delete", "/v1/hosts/:host", { params: at, success: HttpApiSchema.NoContent, error: [NotFound, Forbidden] }))
   /** A new enrollment code for the host, good once for 15 minutes; an earlier one stops working. */

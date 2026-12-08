@@ -87,7 +87,9 @@ describe("plan", () => {
     expect(Access.plan(play, owner, { adds: [], removes: [grant("owner", alex)] })).toMatchObject({ _tag: "Conflict" });
     expect(Access.plan(play, owner, { adds: [grant("owner", sam)], removes: [grant("owner", alex)] })).toMatchObject({ _tag: "Plan" });
     // The API has no owners to keep.
-    expect(Access.plan(Access.apiScope, [grant("admin", alex)], { adds: [], removes: [grant("admin", alex)] })).toMatchObject({ _tag: "Plan" });
+    expect(Access.plan(Access.apiScope, [grant("admin", "oidc:deploy")], { adds: [], removes: [grant("admin", "oidc:deploy")] })).toMatchObject({ _tag: "Plan" });
+    // An account is never an admin of the API: its session came from a login server's code.
+    expect(Access.plan(Access.apiScope, [], { adds: [grant("admin", alex)], removes: [] })).toMatchObject({ _tag: "BadRequest" });
   });
 
   it("holds at most 1000 tuples, and still lets one go that is over", () => {
@@ -191,14 +193,14 @@ describe("what a role lets", () => {
       yield* is(ask(permissions, ["deployer"], Access.whoIs(play, "oidc:ci")), false);
     })));
 
-  it("holds the API's roles apart: an operator is an admin, a login server is a member of a network a tuple names", () =>
+  it("holds the API's roles apart: an admin is a token of an OIDC rule a tuple names, a login server a member of a network a tuple names", () =>
     run(Effect.gen(function* () {
       const { permissions } = yield* network;
       const api = (roles: Parameters<typeof Access.can>[1]["roles"], who: Access.Who) => Access.can(permissions, { scope: Access.apiScope, roles, who });
-      yield* Access.write(permissions, Access.apiScope, { adds: [grant("admin", alex), grant("login_server", "servers:play")], removes: [] });
-      yield* is(api(["admin"], { subject: alex, contextual: [] }), true);
-      yield* is(api(["admin"], { subject: Access.principal, contextual: Access.operator }), true);
-      yield* is(api(["admin"], { subject: Access.principal, contextual: [] }), false);
+      yield* Access.write(permissions, Access.apiScope, { adds: [grant("admin", "oidc:deploy"), grant("login_server", "servers:play")], removes: [] });
+      yield* is(api(["admin"], { subject: Access.principal, contextual: Access.matches(Access.apiScope, ["deploy"]) }), true);
+      yield* is(api(["admin"], { subject: Access.principal, contextual: Access.matches(Access.apiScope, ["other"]) }), false);
+      yield* is(api(["admin"], { subject: alex, contextual: [] }), false);
       yield* is(api(["login_server"], Access.memberOf("play", "abc")), true);
       yield* is(api(["login_server"], Access.memberOf("lobby", "abc")), false);
       // A network's own admins are no API admins.

@@ -13,7 +13,7 @@ The platform as Minekube runs it is one deployment of open code. These are the d
 - **The Minekube API** a project or `mk` talks to: `MINEKUBE_API` or `--api`.
 - **The network domain**, where networks are reached at `<network>.<domain>`: `MINEKUBE_NETWORK_DOMAIN` for the API and the relay.
 - **The relays** a server connects through: `relays` in its `connector.json`.
-- **Who may act as a relay, or set the API up as its first admin:** the issuers in `MINEKUBE_OPERATORS`, such as your own cluster's. Once an admin is given by a role (`mk access add admin`, `Minekube.Access`), an operator is an admin no more; give your deployment's tokens that role through an OIDC rule of the API.
+- **Who may act as a relay, or set the API up as its first admin:** the issuers in `MINEKUBE_OPERATORS`, such as your own cluster's. Once an OIDC rule of the API has the role `admin` (`mk access add admin oidc:<rule>`, `Minekube.Access`), an operator is an admin no more; give your deployment's tokens that role through such a rule. Accounts are never admins of the API.
 
 The code holds Minekube's addresses only as defaults, and needs no Minekube account. The `minekube.com/` prefix of system labels such as `minekube.com/instance` is a namespace for label keys, not an address. When a value cannot be known, such as an issuer for an API reached over plain HTTP outside development, the code names none rather than guess ours.
 

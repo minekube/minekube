@@ -1083,21 +1083,18 @@ describe("a login server", () => {
       expect(taken).toBe(401);
     })), 120_000);
 
-  test("is a network's servers only, and gives no code for an admin of the API, who signs in with a token instead; operators are admins only until one is", () =>
+  test("is a network's servers only, and the sessions its codes give are never an admin of the API", () =>
     run(Effect.gen(function* () {
-      const { admin, login } = yield* setup;
+      const { admin, account } = yield* setup;
       // Only a network's servers are given the role: a token of an OIDC rule could sign in as anyone.
       const oidc = yield* Effect.flip(admin.apiAccess.change({ payload: { adds: [{ role: "login_server", subject: "oidc:ci" }] } }));
       expect(oidc._tag).toBe("BadRequest");
-      // A code for an account that is an admin of the API is refused: a login server vouching for it would make it one.
+      // Whoever deploys to a login server can sign in as any account, so no account is an admin of the API.
       const id = "00000000-0000-4000-8000-0000000ad313";
-      yield* login.login.login({ payload: { id, name: "Root" } });
-      yield* admin.apiAccess.change({ payload: { adds: [{ role: "admin", subject: `account:${id}` }] } });
-      const refused = yield* Effect.flip(login.login.login({ payload: { id, name: "Root" } }));
-      expect(refused._tag).toBe("Forbidden");
-      // The deployment's operator was an admin only until the API had one by a role: from now on its token is refused.
-      const operator = yield* Effect.flip(admin.apiAccess.change({ payload: { removes: [{ role: "admin", subject: `account:${id}` }] } }));
-      expect(operator._tag).toBe("Forbidden");
+      const root = yield* account(id, "Root");
+      const made = yield* Effect.flip(admin.apiAccess.change({ payload: { adds: [{ role: "admin", subject: `account:${id}` }] } }));
+      expect(made._tag).toBe("BadRequest");
+      expect((yield* Effect.flip(root.apiAccess.list()))._tag).toBe("Forbidden");
     })), 120_000);
 
   test("asks at most so often for one player, which never slows its asking for another", () =>
@@ -1394,6 +1391,11 @@ describe("hosts of accounts", () => {
       expect((yield* Effect.flip(sam.hosts.put({ params: { host: id }, payload: {} })))._tag).toBe("Conflict");
       const again2 = yield* alex.hosts.put({ params: { host: id }, payload: {} });
       expect(again2.owner).toBe(`account:${player(1)}`);
+      // Deleted again, an admin's delete of its id frees it for anyone.
+      yield* alex.hosts.delete({ params: { host: id } });
+      yield* admin.hosts.delete({ params: { host: id } });
+      const freed = yield* sam.hosts.put({ params: { host: id }, payload: {} });
+      expect(freed.owner).toBe(`account:${player(2)}`);
     })), 120_000);
 
   test("a host from before accounts, which networks grant but nobody claimed, is the API's: an account's put of it is refused", () =>
@@ -1404,6 +1406,11 @@ describe("hosts of accounts", () => {
       yield* granting(admin, { params: { network: alpha, host: id }, payload: grant });
       const refused = yield* Effect.flip(alex.hosts.put({ params: { host: id }, payload: {} }));
       expect(refused._tag).toBe("Forbidden");
+      // So is one a network only uses, whose grant no host index holds.
+      const used = `${id}-used`;
+      yield* admin.access.change({ params: { network: alpha }, payload: { adds: [{ role: "uses", subject: `host:${used}` }] } });
+      const usedRefused = yield* Effect.map(Effect.flip(alex.hosts.put({ params: { host: used }, payload: {} })), (error) => error._tag);
+      expect(usedRefused).toBe("Forbidden");
     })), 120_000);
 
   test("enrolls with a code once, signs for this API only, rotates its key with the old one, and revoking it stops every token and socket at once", () =>
