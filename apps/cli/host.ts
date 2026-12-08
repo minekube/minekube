@@ -27,7 +27,7 @@
  *   host runs its servers as production does and says once that it ignores it. A login server is its network's
  *   `servers:<network>` with the role `login_server` at the API on this machine (`loginServers`).
  */
-import { Host } from "@minekube/host";
+import { Host, HostError, HostKeys } from "@minekube/host";
 import { Database } from "bun:sqlite";
 import { type InstancePlatform, type Observed, Spec } from "@minekube/network/Instances";
 import { PlatformVersion } from "@minekube/network/Registry";
@@ -36,7 +36,7 @@ import { Array, Cause, Clock, Console, Deferred, Duration, Effect, Exit, Fiber, 
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { home, javaExecutable, runtimeJar, versions as pinnedVersions } from "./installation.ts";
-import { keyIdOf, localApi, loginServers } from "./minekube-api.ts";
+import { keyIdOf, localApi, loginServers, managerClient, refused } from "./minekube-api.ts";
 import * as Operator from "./operator.ts";
 import { download, jarName, resolve } from "./platforms.ts";
 import { localJoin } from "./addresses.ts";
@@ -756,8 +756,12 @@ export interface ServeOptions {
   readonly api: string;
   /** The networks it serves; without them, those that grant the host, as the API says them live. */
   readonly networks?: ReadonlyArray<string>;
-  /** A file with the host's token, read for each request; none for an API on this machine, whose token mk makes. */
-  readonly tokenFile: Option.Option<string>;
+  /** The host's id at the API: the local API's default host (`Operator.hostId`) unless named. */
+  readonly host?: string;
+  /** A file with an enrollment code (`mk hosts enroll`): the host enrolls a key of its own with it, replacing any it had. */
+  readonly enrollmentFile: Option.Option<string>;
+  /** Where the host keeps its key (mode 600); in this slot's instances directory unless named. */
+  readonly keyFile: Option.Option<string>;
   /** The iroh relays of the instances' connectors; the local relay's without any. */
   readonly relays: ReadonlyArray<string>;
   readonly offlineMode: boolean;
@@ -775,11 +779,35 @@ class NoRelay extends Schema.TaggedError<NoRelay, { readonly brand: unique symbo
   }
 }
 
-class NoHostToken extends Schema.TaggedError<NoHostToken, { readonly brand: unique symbol }>()("NoHostToken", { api: Schema.String }) {
-  override get message() {
-    return `A host of ${this.api} shows a token an operator with the role host covers: pass --host-token-file with a file that holds one (for Kubernetes, a projected service-account token)`;
-  }
-}
+/**
+ * The host's credentials at `api`: the key it kept, if the API still has it as the host's; else a key enrolled with the
+ * code in `enrollmentFile`; else, only at an API on this machine, where `mk` is the admin, the host is made (ownerless)
+ * and enrolled with a code `mk` asks for itself. Any other API needs the owner's code (`mk hosts enroll`).
+ */
+const hostCredentials = Effect.fn("hostCredentials")(function* (options: { readonly api: string; readonly host: string; readonly enrollmentFile: Option.Option<string>; readonly keyFile: string }) {
+  const fs = yield* FileSystem.FileSystem;
+  const store = yield* HostKeys.fileStore(options.keyFile);
+  const fromFile = Effect.gen(function* () {
+    if (Option.isNone(options.enrollmentFile) || !(yield* fs.exists(options.enrollmentFile.value))) return Option.none<string>();
+    const text = yield* fs.readFileString(options.enrollmentFile.value);
+    return Option.some(String.trim(text));
+  }).pipe(Effect.mapError((error) => HostError.make({ reason: `The enrollment file ${Option.getOrElse(options.enrollmentFile, () => "")}: ${error.message}` })));
+  const code = Effect.gen(function* () {
+    const given = yield* fromFile;
+    if (Option.isSome(given) || !isLoopback(options.api)) return given;
+    // The local API's host: `mk` is its admin, so the host is made without an owner and gets a code at once.
+    const client = yield* managerClient(options.api).pipe(Effect.mapError((error) => HostError.make({ reason: error.message })));
+    const made = yield* refused(client.hosts.put({ params: { host: options.host }, payload: {} }).pipe(Effect.andThen(client.hosts.enrollment({ params: { host: options.host } })))).pipe(
+      Effect.mapError((error) => HostError.make({ reason: error.message })),
+    );
+    return Option.some(made.code);
+  });
+  const spent = Effect.gen(function* () {
+    // A code works once: the file holds nothing of use now.
+    if (Option.isSome(options.enrollmentFile)) yield* fs.remove(options.enrollmentFile.value, { force: true });
+  }).pipe(Effect.mapError((error) => HostError.make({ reason: error.message })));
+  return yield* HostKeys.ensure({ host: options.host, api: options.api, store, code, consumed: spent });
+});
 
 const isLoopback = (api: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(api).hostname);
 
@@ -794,14 +822,14 @@ export const serve = Effect.fn("serve")(function* (options: ServeOptions) {
   // A relay the instances' connectors reach: the local one for an API on this machine, else the ones the operator
   // names, since a host's token reads no network's relays.
   if (options.relays.length === 0 && !isLoopback(options.api)) return yield* NoRelay.make({ api: options.api });
-  // The token comes from a file, read again for each request: never an environment variable, never a log line.
-  const file = Option.isSome(options.tokenFile)
-    ? options.tokenFile.value
-    : isLoopback(options.api)
-    ? path.join(directories.instances, ".host.token")
-    : yield* NoHostToken.make({ api: options.api });
   yield* holdInstances(directories.instances, options.development === undefined ? "production" : "dev");
-  if (Option.isNone(options.tokenFile)) yield* Operator.tokenFile("host", file, options.api);
+  // The host's key signs a token for each request and socket: it never leaves this machine, and no token is kept.
+  const credentials = yield* hostCredentials({
+    api: options.api,
+    host: options.host ?? Operator.hostId,
+    enrollmentFile: options.enrollmentFile,
+    keyFile: Option.getOrElse(options.keyFile, () => path.join(directories.instances, ".host-key.json")),
+  });
   const java = yield* javaExecutable(options.java);
   const relays = options.relays.length > 0 ? options.relays : [(yield* irohRelayOf).url];
   const versions = yield* servedVersions(options.versions);
@@ -816,13 +844,11 @@ export const serve = Effect.fn("serve")(function* (options: ServeOptions) {
     versions,
     ...(options.development === undefined ? {} : { development: options.development }),
   });
-  const fs = yield* FileSystem.FileSystem;
   const serving = options.networks === undefined ? "the networks that grant this host" : Array.join(options.networks, ", ");
   yield* Console.log(`Running the managed instances of ${serving} at ${options.api} as processes, in ${directories.instances}`);
-  const token = Effect.provideService(Host.tokenFile(file), FileSystem.FileSystem, fs);
   const run = Host.run(host).pipe(
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the host's connection, for this host alone.
-    Effect.provide(Host.layer({ api: options.api, token, ...(options.networks === undefined ? {} : { networks: options.networks }) })),
+    Effect.provide(Host.layer({ api: options.api, token: credentials.token, ...(options.networks === undefined ? {} : { networks: options.networks }) })),
   );
   return { run };
 });
@@ -893,7 +919,8 @@ export const devHost = Effect.fn("devHost")(function* (options: {
     yield* visibly("host", true, serve({
       development,
       api,
-      tokenFile: Option.none(),
+      enrollmentFile: Option.none(),
+      keyFile: Option.none(),
       relays: [],
       offlineMode: true,
       eula: options.eula,

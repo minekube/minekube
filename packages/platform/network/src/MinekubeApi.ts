@@ -6,14 +6,16 @@
  * to this one.
  *
  * Who may call what is middleware: instances sign their requests with their key (`proofHeaders`), relays
- * and `mk` show short-lived tokens of an issuer the API's operators name (`Operator`), never a static one, and a
- * signed-in account shows its session's access token, which runs out within the hour.
+ * and `mk` show short-lived tokens of an issuer the API's operators name (`Operator`), never a static one, hosts show
+ * short-lived tokens of their own key (`Hosts.ts`), and a signed-in account shows its session's access token, which
+ * runs out within the hour.
  * A refusal is its status and the reason in plain text, which the connector and relay print as they get it.
  */
 import { Context, type Redacted, Schema, SchemaTransformation } from "effect";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity } from "effect/http-api";
 import { BadRequestText, Forbidden, ForbiddenText, NotFoundText, TooManyRequests, TooManyRequestsText, UnauthorizedText } from "./Errors.ts";
 import { AccessApi, ApiAccessApi, PlayersApi } from "./Access.ts";
+import { HostEnrollApi, HostSelfApi, HostsApi } from "./Hosts.ts";
 import { GrantApi, HostApi, InstancesApi } from "./Instances.ts";
 import * as LabelSelector from "./LabelSelector.ts";
 import {
@@ -159,7 +161,7 @@ export class MemberOrOwner extends HttpApiMiddleware.Service<MemberOrOwner, { pr
 /** The host whose token the request shows: its id is the token's subject. */
 export class Host extends Context.Service<Host, { readonly id: string }>()("@minekube/network/MinekubeApi/Host") {}
 
-/** A host that runs managed instances: a token an `Operator` with the role `host` covers. Refused with 401. */
+/** A host that runs managed instances: a token its own key signed (`Hosts.ts`). Refused with 401. */
 export class HostToken extends HttpApiMiddleware.Service<HostToken, { provides: Host }>()("HostToken", {
   security: { bearer: HttpApiSecurity.bearer },
   error: UnauthorizedText,
@@ -310,10 +312,12 @@ export class IssuerApi extends HttpApiGroup.make("issuer")
   .add(HttpApiEndpoint.get("jwks", "/n/:network/jwks", { params: network, success: Jwks })) {}
 
 export class MinekubeApi extends HttpApi.make("minekube")
-  .add(InstanceApi, JoinApi, RelayApi, AdminApi, IssuerApi, LoginApi, SessionApi, AccountApi)
+  .add(InstanceApi, JoinApi, RelayApi, AdminApi, IssuerApi, LoginApi, SessionApi, AccountApi, HostEnrollApi)
   .add(
     InstancesApi.middleware(MemberOrOwner),
     HostApi.middleware(HostToken),
+    HostSelfApi.middleware(HostToken),
+    HostsApi.middleware(AdminToken),
     GrantApi.middleware(AdminToken),
     RoutesApi.middleware(AdminToken),
     AccessApi.middleware(AdminToken),

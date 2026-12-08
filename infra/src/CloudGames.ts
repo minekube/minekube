@@ -2,6 +2,7 @@ import * as Kubernetes from "@alchemy.run/kubernetes";
 import { BunServices } from "@effect/platform-bun";
 import * as Images from "@minekube/host-kubernetes/Images";
 import { HostConfig, statusPort } from "@minekube/host-kubernetes/Config";
+import * as Minekube from "@minekube/alchemy";
 import { Array, Effect, FileSystem, Hash, Path, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -12,15 +13,17 @@ import * as Gvisor from "./Gvisor.ts";
 
 /** The runtime the host runs on: Bun's distroless image, by digest, with the host bundled at deploy. */
 const runtime = "oven/bun:1.4.4-distroless";
-/** Where the host's projected token for the Minekube API lies. */
-const tokenDirectory = "/var/run/secrets/minekube/api";
+/** Where the Secret with the host's enrollment code is mounted: the code is read only when the API takes no key of the host. */
+const enrollmentDirectory = "/var/run/secrets/minekube/enrollment";
+/** The Secret in the host's namespace that holds the host's own key, which it makes when it enrolls. */
+const keySecret = "cloud-games-host-key";
 /** How many days a network that no longer grants the host keeps its namespace and volumes, in case it grants it again. */
 const revokedKeptDays = 7;
 /** The account the host runs as. */
 export const hostAccount = "cloud-games-host";
 /** The namespace a stage's host runs in. */
 export const hostNamespaceOf = (stage: string) => `cloud-games-${stage}`;
-/** A stage's host as the Minekube API knows it: the subject of its service account's tokens. */
+/** A stage's host as the Minekube API knows it: the id (that of the service account it ran as before it had a key of its own). */
 export const hostUserOf = (stage: string) => `system:serviceaccount:${hostNamespaceOf(stage)}:${hostAccount}`;
 
 /**
@@ -140,7 +143,9 @@ export const CloudGames = Effect.fn(function* (options: {
 
   const config = yield* encodeConfig({
     api: options.api,
-    apiTokenFile: `${tokenDirectory}/token`,
+    host: user,
+    keySecret,
+    enrollmentFile: `${enrollmentDirectory}/code`,
     relays: options.relays,
     serviceAccount: hostAccount,
     instanceRole,
@@ -241,6 +246,46 @@ export const CloudGames = Effect.fn(function* (options: {
     },
   });
 
+  // The host's key lives in a Secret of its namespace, which only it reads and writes: it makes the Secret when it enrolls.
+  yield* Kubernetes.Manifest("CloudGamesKeyRole", {
+    cluster,
+    manifest: {
+      apiVersion: "rbac.authorization.k8s.io/v1",
+      kind: "Role",
+      metadata: { name: "cloud-games-key", namespace: hostNamespace.name, labels },
+      rules: [
+        // A create cannot name its object: the host's namespace holds nothing else of anyone's.
+        { apiGroups: [""], resources: ["secrets"], verbs: ["create"] },
+        { apiGroups: [""], resources: ["secrets"], verbs: ["get", "patch", "update"], resourceNames: [keySecret] },
+      ],
+    },
+  });
+  yield* Kubernetes.Manifest("CloudGamesKeyBinding", {
+    cluster,
+    manifest: {
+      apiVersion: "rbac.authorization.k8s.io/v1",
+      kind: "RoleBinding",
+      metadata: { name: "cloud-games-key", namespace: hostNamespace.name, labels },
+      roleRef: { apiGroup: "rbac.authorization.k8s.io", kind: "Role", name: "cloud-games-key" },
+      subjects: [{ kind: "ServiceAccount", name: hostAccount, namespace }],
+    },
+  });
+
+  // The host at the Minekube API (`Minekube.Host`): the stage's operator makes it, so it has no owner and the API's admins
+  // manage it. While it has no key, the API's code to enroll with goes into a Secret the host reads; once it enrolled, the
+  // Secret is empty. A key that was revoked is enrolled again by the next deploy.
+  const apiHost = yield* Minekube.Host("CloudGamesApiHost", { host: user });
+  const enrollment = yield* Kubernetes.Manifest("CloudGamesEnrollment", {
+    cluster,
+    manifest: {
+      apiVersion: "v1",
+      kind: "Secret",
+      metadata: { name: "cloud-games-host-enrollment", namespace: hostNamespace.name, labels },
+      type: "Opaque",
+      stringData: { code: apiHost.enrollmentCode },
+    },
+  });
+
   // The host's admission policies and their bindings (`CloudGamesPolicies.ts`).
   const fence = {
     stage: options.stage,
@@ -330,7 +375,7 @@ export const CloudGames = Effect.fn(function* (options: {
           metadata: { labels },
           spec: {
             serviceAccountName: account.name,
-            // Its token for the Kubernetes API, which it manages its namespaces with.
+            // Its token for the Kubernetes API, which it manages its namespaces with; the Minekube API gets its own key.
             automountServiceAccountToken: true,
             enableServiceLinks: false,
             terminationGracePeriodSeconds: 30,
@@ -350,11 +395,11 @@ export const CloudGames = Effect.fn(function* (options: {
                 volumeMounts: [
                   { name: "program", mountPath: "/opt/cloud-games", readOnly: true },
                   { name: "config", mountPath: "/etc/cloud-games", readOnly: true },
-                  { name: "api-token", mountPath: tokenDirectory, readOnly: true },
+                  { name: "enrollment", mountPath: enrollmentDirectory, readOnly: true },
                   { name: "tmp", mountPath: "/tmp" },
                 ],
                 resources: { requests: { cpu: "50m", memory: "128Mi" }, limits: { cpu: "500m", memory: "256Mi" } },
-                // Not ready while the API refuses its token: a rollout stops there, and kubectl shows it.
+                // Not ready while the API refuses its key: a rollout stops there, and kubectl shows it.
                 readinessProbe: { httpGet: { path: "/readyz", port: statusPort }, periodSeconds: 10, failureThreshold: 3 },
                 securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } },
               },
@@ -363,13 +408,14 @@ export const CloudGames = Effect.fn(function* (options: {
               { name: "program", configMap: { name: programMap.name } },
               { name: "config", configMap: { name: configMap.name } },
               { name: "tmp", emptyDir: { sizeLimit: "64Mi" } },
-              // The token the Minekube API trusts as this host: for the API's URL only, an hour long, renewed by the kubelet.
-              { name: "api-token", projected: { sources: [{ serviceAccountToken: { path: "token", audience: options.api, expirationSeconds: 3600 } }] } },
+              // The code the host enrolls its key with, when the API takes none: empty once it enrolled.
+              { name: "enrollment", secret: { secretName: enrollment.name } },
             ],
           },
         },
       },
     },
   });
-  return { namespace, image: deployed.image, deployment: deployment.name, user };
+  // The host as the API has it (its output, so what grants it comes after it exists).
+  return { namespace, image: deployed.image, deployment: deployment.name, user, host: apiHost.host };
 });

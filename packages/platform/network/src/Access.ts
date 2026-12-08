@@ -18,9 +18,11 @@ import { GrantableLabels, NetworkName, Player } from "./Registry.ts";
  * What an account has on a network: `owner` (everything, and who may name owners), `admin` (owner implies it: the
  * network's access, OIDC rules, invites and claims), `deployer` (admin implies it: publish versions and deploy, change
  * routes), `join` (who may bring a server in: OIDC rules and other networks' servers), `allocator` (admin implies it:
- * ensure, set and delete the network's managed instances; the network's own servers keep the right they have).
+ * ensure, set and delete the network's managed instances; the network's own servers keep the right they have) and
+ * `uses` (which hosts the network chooses to run its instances: the network's half of a host's grant, which an
+ * instance needs both halves of, `docs/cloud-games.md`).
  */
-export const NetworkRole = Schema.Literals(["owner", "admin", "deployer", "join", "allocator"]).annotate({ identifier: "NetworkRole" });
+export const NetworkRole = Schema.Literals(["owner", "admin", "deployer", "join", "allocator", "uses"]).annotate({ identifier: "NetworkRole" });
 export type NetworkRole = typeof NetworkRole.Type;
 
 /** What a subject has on the API itself: `admin`, and `login_server` (which servers hand out login codes). */
@@ -32,23 +34,23 @@ export const RuleId = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{
 export type RuleId = typeof RuleId.Type;
 
 /**
- * Whom a role is given to: `account:<uuid>`, `oidc:<rule id>` or `servers:<network>`. What a subject may hold is the
- * role's: the API answers 400 for a subject a role does not take.
+ * Whom a role is given to: `account:<uuid>`, `oidc:<rule id>`, `servers:<network>` or `host:<id>` (the role `uses`).
+ * What a subject may hold is the role's: the API answers 400 for a subject a role does not take.
  */
 export const AccessSubject = Schema.String.check(
-  Schema.isPattern(/^(account:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|oidc:[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?|servers:[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)$/u),
+  Schema.isPattern(/^(account:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|oidc:[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?|servers:[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?|host:[a-z0-9]([-a-z0-9._:]{0,126}[a-z0-9])?)$/u),
 ).annotate({ identifier: "AccessSubject" });
 export type AccessSubject = typeof AccessSubject.Type;
 
 /** A role of a network or of the API: which of them a request may name depends on whose access it is. */
-export const Role = Schema.Literals(["owner", "admin", "deployer", "join", "allocator", "login_server"]).annotate({ identifier: "AccessRole" });
+export const Role = Schema.Literals(["owner", "admin", "deployer", "join", "allocator", "uses", "login_server"]).annotate({ identifier: "AccessRole" });
 export type Role = typeof Role.Type;
 
 /** One role given to one subject: a tuple as the API shows it. */
 export const Grant = Schema.Struct({ role: Role, subject: AccessSubject }).annotate({ identifier: "AccessGrant" });
 export type Grant = typeof Grant.Type;
 
-/** The most role tuples one network holds: its owner, admins, deployers, joiners and allocators together, 1000. */
+/** The most role tuples one network holds: its owner, admins, deployers, joiners, allocators and hosts it uses together, 1000. */
 export const maxGrants = 1000;
 
 /** The most OIDC rules one network, or the API, holds. */

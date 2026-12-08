@@ -102,8 +102,8 @@ const prodLoginThrottleNamespace = "4779";
  * and the DNS that sends players to a relay. Each stage runs its relay in the minekube-prod cluster (`src/Relay.ts`)
  * in the namespace `minekube-<stage>`, what Minekube gives the hub at `play.<domain>` (`apps/networks/hub/alchemy.run.ts`) and Cloud Games (`src/CloudGames.ts`)
  * in `cloud-games-<stage>`. `bun run staging:plan`, then `bun run staging:deploy`; `network:plan` and `network:deploy`
- * for prod. Relays and admins show the API short-lived tokens of the cluster's service accounts (`src/Cluster.ts`); no
- * stage has a static token.
+ * for prod. Relays and admins show the API short-lived tokens of the cluster's service accounts (`src/Cluster.ts`), and
+ * the Cloud Games host a key of its own (`Minekube.Host`); no stage has a static token.
  */
 export default Alchemy.Stack(
   "minekube-network",
@@ -118,8 +118,7 @@ export default Alchemy.Stack(
         Effect.gen(function* () {
           const domain = domainOf(stage);
           const api = apiHostOf(stage);
-          const hosts = [{ namespace: CloudGames.hostNamespaceOf(stage), account: CloudGames.hostAccount }];
-          const operators = yield* Cluster.operators({ namespace: namespaceOf(stage), audience: `https://${api}`, hosts });
+          const operators = yield* Cluster.operators({ namespace: namespaceOf(stage), audience: `https://${api}` });
           const operatorsJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(operators).pipe(Effect.orDie);
           // Anyone's code runs on the free grant: only where it is turned on, and the cluster's Cilium is set to hold the
           // servers' bandwidth, as its ConfigMap says (read only); the deploy asks its agent too (`BandwidthChecked`).
@@ -183,9 +182,10 @@ export default Alchemy.Stack(
     // their login codes) move to an Access step later.
     yield* Minekube.Grant("PlayGrant", {
       network: "play",
-      host: CloudGames.hostUserOf(stage),
+      host: cloudGames.host,
       limits: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 5120, wake: ["onRoute", "manual", "always"] },
     });
+    yield* Minekube.Access("PlayUsesCloudGames", { network: "play", role: "uses", subjects: [Minekube.host(CloudGames.hostUserOf(stage))] });
     yield* Minekube.Access("HubLoginServer", { role: "login_server", subjects: [Minekube.serversOf("play")] });
     return { api: api.url, relay: `https://${host}`, image: relay.image, hub: `play.${domain}`, cloudGames: cloudGames.namespace };
   }),

@@ -2,10 +2,12 @@
  * Who may do what, as the API decides it: one model, `@minekube/permissions`' engine over it, and the words every surface
  * uses for it (`@minekube/network/Access`). Developers never write the model, they say who has which role.
  *
- * Objects: `api` (one, the API itself, `api:self`), `account`, `network`, `instance` (a member key) and `oidc_rule`.
- * A network has `owner`, `admin` (an owner is one), `deployer` (an admin is one: publish versions, deploy, routes),
- * `join` (who may bring a server in: an OIDC rule, or another network's servers), `allocator` (an admin is one: ensure,
- * set and delete managed instances) and `instance` (its member servers, which no tuple holds). The API has `admin`,
+ * Objects: `api` (one, the API itself, `api:self`), `account`, `network`, `host`, `instance` (a member key) and
+ * `oidc_rule`. A network has `owner`, `admin` (an owner is one), `deployer` (an admin is one: publish versions, deploy,
+ * routes), `join` (who may bring a server in: an OIDC rule, or another network's servers), `allocator` (an admin is
+ * one: ensure, set and delete managed instances), `uses` (the hosts it chooses to run its instances: its half of a
+ * host's grant, which is data and never a tuple) and `instance` (its member servers, which no tuple holds). A host has
+ * an `owner`, an account: who writes its grants, enrolls and revokes its key. The API has `admin`,
  * `login_server` (which servers may hand out login codes) and `operator` (the deployment's own admins, which no tuple
  * holds either).
  *
@@ -13,7 +15,8 @@
  * tuples: the member server that signed it (`network:<n>#instance@instance:<id>`), the OIDC rules it matches
  * (`oidc_rule:<n>/<id>#match@principal:token`) and the operator it is (`api:self#operator@principal:token`). A network's
  * tuples live in its own Durable Object, written in the same transaction as the state they belong to; the API's in the
- * `Accounts` object, which also holds the reverse index of who owns which network, fed from the networks' outboxes.
+ * `Accounts` object, which also holds the reverse index of who owns which network or host, fed from their outboxes;
+ * a host's in its own `Hosts` object.
  */
 import { Engine, Model, ReverseIndex, Sqlite, type Tuple, TupleStore } from "@minekube/permissions";
 import { type Grant, maxGrants, type Role } from "@minekube/network/Access";
@@ -28,12 +31,14 @@ export const model = Model.make({
   instance: {},
   principal: {},
   oidc_rule: { match: direct("principal") },
+  host: { owner: direct("account") },
   network: {
     owner: direct("account"),
     admin: union(computed("owner"), direct("account", "oidc_rule#match")),
     deployer: union(computed("admin"), direct("account", "oidc_rule#match")),
     allocator: union(computed("admin"), computed("instance"), direct("account", "oidc_rule#match")),
     join: direct("oidc_rule#match", "network#instance"),
+    uses: direct("host"),
     instance: direct("instance"),
   },
   api: {
@@ -43,21 +48,24 @@ export const model = Model.make({
   },
 });
 
-/** What a role is held on: a network, or the API itself. */
-export type Scope = { readonly _tag: "Network"; readonly network: string } | { readonly _tag: "Api" };
+/** What a role is held on: a network, a host, or the API itself. */
+export type Scope = { readonly _tag: "Network"; readonly network: string } | { readonly _tag: "Host"; readonly host: string } | { readonly _tag: "Api" };
 
 // oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- builds a scope from a name: no subject to pipe.
 export const networkScope = (network: string): Scope => ({ _tag: "Network", network });
+
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- builds a scope from a name: no subject to pipe.
+export const hostScope = (host: string): Scope => ({ _tag: "Host", host });
 export const apiScope: Scope = { _tag: "Api" };
 
 /** The one object of the API itself. */
 export const apiObject = "api:self";
 
 /** The object a scope's roles are tuples of. */
-export const objectOf = (scope: Scope) => (scope._tag === "Network" ? `network:${scope.network}` : apiObject);
+export const objectOf = (scope: Scope) => (scope._tag === "Network" ? `network:${scope.network}` : scope._tag === "Host" ? `host:${scope.host}` : apiObject);
 
-/** What names a scope's OIDC rules in an object id: the network, or `@api` (no network is named so). */
-const ruleScope = (scope: Scope) => (scope._tag === "Network" ? scope.network : "@api");
+/** What names a scope's OIDC rules in an object id: the network, or `@api` (no network is named so); a host has none. */
+const ruleScope = (scope: Scope) => (scope._tag === "Network" ? scope.network : scope._tag === "Host" ? "@host" : "@api");
 
 /** The object of an OIDC rule of a scope: `oidc_rule:play/ci`. */
 export const ruleObject: {
@@ -67,16 +75,19 @@ export const ruleObject: {
 
 /** The roles a scope has, as the API takes them. */
 export const rolesOf = (scope: Scope): ReadonlyArray<Role> =>
-  scope._tag === "Network" ? ["owner", "admin", "deployer", "allocator", "join"] : ["admin", "login_server"];
+  scope._tag === "Network" ? ["owner", "admin", "deployer", "allocator", "join", "uses"] : scope._tag === "Host" ? ["owner"] : ["admin", "login_server"];
 
-/** The kinds of subject a role takes, as every surface writes them (`account:`, `oidc:`, `servers:`). */
-const takes = (scope: Scope, role: Role): ReadonlyArray<"account" | "oidc" | "servers"> => {
+/** The kinds of subject a role takes, as every surface writes them (`account:`, `oidc:`, `servers:`, `host:`). */
+const takes = (scope: Scope, role: Role): ReadonlyArray<"account" | "oidc" | "servers" | "host"> => {
+  if (scope._tag === "Host") return ["account"];
   if (scope._tag === "Api") return role === "admin" ? ["account", "oidc"] : ["servers", "oidc"];
   switch (role) {
     case "owner":
       return ["account"];
     case "join":
       return ["oidc", "servers"];
+    case "uses":
+      return ["host"];
     default:
       return ["account", "oidc"];
   }
@@ -112,7 +123,7 @@ export const accessSubject: {
   (subject: string): (scope: Scope) => Option.Option<string>;
   (scope: Scope, subject: string): Option.Option<string>;
 } = dual(2, (scope: Scope, subject: string): Option.Option<string> => {
-  if (String.startsWith("account:")(subject)) return Option.some(subject);
+  if (String.startsWith("account:")(subject) || String.startsWith("host:")(subject)) return Option.some(subject);
   if (String.startsWith("network:")(subject) && String.endsWith("#instance")(subject)) {
     return Option.some(`servers:${String.slice("network:".length, -"#instance".length)(subject)}`);
   }
@@ -175,7 +186,7 @@ export const plan: {
   for (const grant of [...change.adds, ...change.removes]) {
     const roles = rolesOf(scope);
     if (!Array.contains(roles, grant.role)) {
-      return { _tag: "BadRequest", reason: `${grant.role} is no role of ${scope._tag === "Network" ? "a network" : "the API"}: ${Array.join(roles, ", ")}` };
+      return { _tag: "BadRequest", reason: `${grant.role} is no role of ${scope._tag === "Network" ? "a network" : scope._tag === "Host" ? "a host" : "the API"}: ${Array.join(roles, ", ")}` };
     }
     const kind = kindOf(grant.subject).kind;
     const allowed = takes(scope, grant.role);
@@ -319,9 +330,9 @@ export interface Asked {
   readonly who: Who;
 }
 
-/** What the account index keeps of an outbox entry: an account's tuple on a network. */
+/** What the account index keeps of an outbox entry: an account's tuple on a network or a host. */
 export const indexed = (entries: ReadonlyArray<Tuple.OutboxEntry>) =>
-  Array.filter(entries, ({ tuple }) => tuple.object.type === "network" && tuple.subject.type === "account");
+  Array.filter(entries, ({ tuple }) => (tuple.object.type === "network" || tuple.object.type === "host") && tuple.subject.type === "account");
 
 /** The most tuples one write of the engine takes (`LimitExceeded` past it): a change of more goes in batches of the same transaction. */
 const writeBatch = 100;

@@ -1,6 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type * as Workers from "@cloudflare/workers-types";
 import * as Roles from "@minekube/network/Access";
+import * as HostsWire from "@minekube/network/Hosts";
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import * as Wire from "@minekube/network/Instances";
 import { apex, maxRoutes, type PutRoute } from "@minekube/network/Routes";
@@ -53,7 +54,7 @@ import {
 import { Outbox as PermissionsOutbox, Sqlite, type Tuple as PermissionsTuple } from "@minekube/permissions";
 import { renamedFrom } from "alchemy/Rename";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { Array, Clock, Config, Context, Deferred, Effect, Equal, ErrorReporter, Hash, Layer, Option, Path, Predicate, Record, Redacted, Schema, String } from "effect";
+import { Array, Clock, Config, Context, Deferred, Effect, Equal, ErrorReporter, Hash, Layer, Option, Order, Path, Predicate, Record, Redacted, Schema, String } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Etag, HttpPlatform, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder, HttpApiMiddleware } from "effect/http-api";
@@ -466,7 +467,7 @@ const unreported = (id: string): Instances.Stored => ({
 });
 
 /**
- * The header the Worker names a host in, once an operator with the role `host` covered its token: its socket is the
+ * The header the Worker names a host in, once its own key's token checked out (`Identity.hostToken`): its socket is the
  * host's, not an instance's control channel. The Worker sets it only on the host route and drops it everywhere else.
  */
 const hostHeader = "x-minekube-host";
@@ -778,6 +779,17 @@ export class Network extends Cloudflare.DurableObject<Network>()(
       /** What the engine holds of the network's object: its role tuples, which its object's cache serves while warm. */
       const tuples = (network: string) => Access.read(permissions, Access.networkScope(network)).pipe(Effect.orDie);
 
+      /**
+       * The hosts the network uses (`network#uses@host:<id>`, its half of a host's grant): where its instances may run,
+       * next to what each host grants it. A network nobody addressed by name yet (`storage.name`) uses none.
+       */
+      const usedHosts = Effect.gen(function* () {
+        const name = state.id.name ?? (yield* storage.get<string>("name"));
+        if (name === undefined) return new Set<string>();
+        const held = yield* tuples(name);
+        return new Set(Array.flatMap(held, (tuple) => (tuple.relation === "uses" && String.startsWith(tuple.subject, "host:") ? [String.slice(tuple.subject, "host:".length)] : [])));
+      });
+
       /** Whether the network gives `subject` (`oidc:<id>`, `servers:<network>`) the role `join` now. */
       const holdsJoin = Effect.fn(function* (subject: string) {
         const name = yield* named;
@@ -823,9 +835,10 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         const hosts = yield* hostRecords;
         const stored = yield* slots;
         const kept = yield* volumes;
-        const hosting = Managed.hostingOf(hosts);
+        const uses = yield* usedHosts;
+        const { hosting, why } = Managed.hostingFor(hosts, uses, time.now);
         const usage = Managed.usage(stored, kept, name);
-        return { ...time, hosting, usage } satisfies Managed.Conditions;
+        return { ...time, hosting, why, usage } satisfies Managed.Conditions;
       });
 
       const volumeRecords = (created: Managed.NewVolumes) => Record.fromEntries(Array.map(created, ([name, volume]) => [`volume:${name}`, volume] as const));
@@ -844,7 +857,8 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         return {
           phase: (slot: Managed.Slot, member: Seen | undefined): Managed.Phased => {
             const phased = Managed.phase(slot, seenOf(slot, member), now);
-            const conditions = Wire.conditionsOf(slot.wake, slot.host === undefined ? undefined : hosts.get(slot.host)?.grant);
+            const held = Managed.limitCondition(slot);
+            const conditions = [...Wire.conditionsOf(slot.wake, slot.host === undefined ? undefined : hosts.get(slot.host)?.grant), ...(held === undefined ? [] : [held])];
             return conditions.length === 0 ? phased : { ...phased, conditions };
           },
           changesAt: (slot: Managed.Slot, member: Seen | undefined) => earliest([Managed.changesAt(slot, seenOf(slot, member), now), offlineAt(member)]),
@@ -1017,6 +1031,38 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           if (socket.deserializeAttachment<string>() !== hostTag(slot.host)) continue;
           yield* tellHostSocket(socket, { _tag: "Changed", resourceVersion: slot.resourceVersion, instance: Managed.assigned(slot) });
         }
+      });
+
+      /**
+       * Brings the effective state of the network's instances to what their hosts' grants allow now (`Managed.limits`):
+       * an instance whose grant has no room for it, is gone, ended, or is of a host the network does not use, stops (its
+       * `desired` is `Stopped`, its `limited` says why), and runs again by itself once the grant allows it. As one change of
+       * the network (`commit`), and then each host hears what changed. The next time a grant ends by time alone is set as
+       * the object's alarm. Called after every change that may move the plan: a grant, the hosts the network uses, an
+       * instance created, changed or deleted, and when an alarm says a grant ended. Answers how many instances it changed.
+       */
+      const reconcile = Effect.gen(function* () {
+        const changed = yield* atomically(Effect.gen(function* () {
+          const time = yield* at;
+          const all = yield* slots;
+          const records = yield* hostRecords;
+          const uses = yield* usedHosts;
+          const next = Managed.limited(all, Managed.limits(all, { hosts: new Map(records), uses, now: time.now }), time);
+          if (next.length === 0) return next;
+          // The slots as stored lack their input, which stays where it is (`slotRecord`).
+          yield* commit(time.version, Array.reduce(next, {}, (written, slot) => ({ ...written, ...slotRecord(slot) })));
+          return next;
+        }));
+        for (const slot of changed) yield* tellHost(slot);
+        const now = yield* Clock.currentTimeMillis;
+        const records = yield* hostRecords;
+        const uses = yield* usedHosts;
+        const next = Managed.limitsAt({ hosts: new Map(records), uses, now });
+        if (next !== undefined) {
+          const alarm = yield* storage.getAlarm();
+          if (alarm === null || alarm > next) yield* storage.setAlarm(next);
+        }
+        return changed.length;
       });
 
       /** What a managed instance's member hears after `Welcome`: which instance it is, if it still is one. */
@@ -1448,6 +1494,9 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           return { _tag: "Set" as const, record: yield* recordFor(result), ...unboundOf(updated.retired) };
         }));
 
+      /** `setInstance`, then the plan (`reconcile`): the room an instance freed or took may move which others run. */
+      const setAndReconcile = (ref: string, change: Wire.Change) => Effect.tap(setInstance(ref, change), (result) => (result._tag === "Set" ? reconcile : Effect.void));
+
       /**
        * The managed instance `name` sleeps once its server had no player for as long as its host's grant says
        * (`Grant.sleepAfterSeconds`, `Managed.sleepStep`), whatever its game does: stopped as it was then (`ifRevision`),
@@ -1468,7 +1517,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         if (step === "Clear") return yield* storage.delete(key);
         if (step === "Keep" || slot === undefined) return;
         yield* storage.delete(key);
-        const slept = yield* setInstance(name, { desired: "Stopped", ifRevision: slot.revision });
+        const slept = yield* setAndReconcile(name, { desired: "Stopped", ifRevision: slot.revision });
         if (slept._tag === "Set") yield* Effect.logInfo(`${name} sleeps: no player on it for ${afterSeconds} s, as its host's grant says`);
       });
 
@@ -1575,7 +1624,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * and tells its host.
          */
         ensure: (network: string, name: string, request: Wire.EnsureRequest) =>
-          atomically(Effect.gen(function* () {
+          Effect.tap(atomically(Effect.gen(function* () {
             // The network's version first: a change committed after it makes this one's commit `Stale`.
             const read = yield* at;
             const before = yield* fullSlot(name);
@@ -1594,7 +1643,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
               default:
                 return ensured.limit === undefined ? { _tag: ensured._tag, reason: ensured.reason } : { _tag: ensured._tag, reason: ensured.reason, limit: ensured.limit };
             }
-          })),
+          })), (result) => (result._tag === "Created" ? reconcile : Effect.void)),
 
         /**
          * The instance `ref` names (a managed one by name, a member by key id) as the API shows it. With `after`, once
@@ -1647,7 +1696,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * then has the directory let go (`retired`); new labels reach its member at once. A key id is refused: a joined
          * instance has nothing to set, and a managed one is changed by its name.
          */
-        set: setInstance,
+        set: setAndReconcile,
 
         /**
          * Deletes the managed instance `ref` names (only at generation `ifGeneration`, if given): its key goes at once,
@@ -1656,7 +1705,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * is deleted by its name.
          */
         destroy: (ref: string, ifGeneration?: number) =>
-          atomically(Effect.gen(function* () {
+          Effect.tap(atomically(Effect.gen(function* () {
             const time = yield* at;
             const target = yield* resolve(ref);
             switch (target._tag) {
@@ -1683,20 +1732,44 @@ export class Network extends Cloudflare.DurableObject<Network>()(
               yield* tellHost(removed.slot);
             }
             return { _tag: "Deleted" as const, ...unboundOf(removed.retired) };
-          })),
+          })), (result) => (result._tag === "Deleted" ? reconcile : Effect.void)),
 
         /** The hosts the network grants, with their grants, what they said they serve, and whether a socket of theirs is open. */
         hosts: () =>
           Effect.gen(function* () {
-            const records = yield* hostRecords;
+            const stored = yield* hostRecords;
+            const records = new Map(stored);
+            const uses = yield* usedHosts;
             const open = yield* openHosts;
-            return Array.map(records, ([host, record]) => ({
-              host,
-              grant: record.grant,
-              ...(record.capabilities === undefined ? {} : { capabilities: record.capabilities }),
-              connected: open.has(host),
-            }));
+            return Array.map(Array.sort([...new Set([...records.keys(), ...uses])], Order.String), (host) => {
+              const record = records.get(host);
+              return {
+                host,
+                uses: uses.has(host),
+                ...(record === undefined ? {} : { grant: record.grant }),
+                ...(record?.capabilities === undefined ? {} : { capabilities: record.capabilities }),
+                connected: open.has(host),
+              };
+            });
           }),
+
+        /**
+         * Closes the sockets of `host` (a host whose key was revoked or that was deleted): it is no longer who it was,
+         * so what it opened under that key ends at once, and its instances stay as they are until it reconnects.
+         */
+        closeHost: (host: string) =>
+          Effect.gen(function* () {
+            for (const socket of yield* state.getWebSockets(hostTag(host))) {
+              socket.serializeAttachment(null);
+              yield* socket.close(revoked, "The host's key was revoked");
+            }
+          }),
+
+        /** When a grant ends by time alone (`reconcile`): the instances it no longer covers stop. */
+        alarm: () => reconcile,
+
+        /** The plan as of now (`reconcile`), for the Worker to run after a change of the hosts the network uses. */
+        reconcile: () => reconcile,
 
         /**
          * Sets what the network grants `host` (`grant`), or takes it away (`undefined`, `takeGrant`), as change
@@ -1706,10 +1779,13 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * time, whether the host had a grant before.
          */
         setGrant: (host: string, grant: Wire.Grant | undefined, seq: number) =>
-          grant === undefined
+          Effect.tap(
+            grant === undefined
             ? takeGrant(host, seq)
             : atomically(Effect.gen(function* () {
               const time = yield* at;
+              // The network's half: a grant of a host it does not use is not applied (a revoke always is).
+              if (!(yield* usedHosts).has(host)) return { _tag: "Unused" as const };
               const last = yield* storage.get<HostIndex.Fence>(`hostSeq:${host}`);
               const fenced = HostIndex.fence(last, seq, grant);
               if (fenced._tag !== "Apply") return fenced;
@@ -1718,6 +1794,9 @@ export class Network extends Cloudflare.DurableObject<Network>()(
               yield* commit(time.version, { [`host:${host}`]: { ...record, grant }, [`hostSeq:${host}`]: HostIndex.fenceOf(seq, grant, had) });
               return { _tag: "Applied" as const, had };
             })),
+            // What the grant moved: instances it no longer covers stop, those it now covers run.
+            (result) => (result._tag === "Applied" || result._tag === "Done" ? reconcile : Effect.void),
+          ),
 
         /**
          * A token for the generation `generation` of the managed instance `name`, which the host `host` runs, as only
@@ -1945,7 +2024,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * one deploy later.
          */
         change: (network: string, asked: Access.Change) =>
-          atomically(Effect.gen(function* () {
+          Effect.tap(atomically(Effect.gen(function* () {
             const time = yield* at;
             const scope = Access.networkScope(network);
             const held = yield* tuples(network);
@@ -1965,6 +2044,9 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             yield* letGo(evicted);
             return { _tag: "Changed" as const, added: planned.adds, removed: planned.removes, evicted };
           })),
+          // The hosts the network uses are its half of their grants: the instances on one it stopped using stop, those on one it uses now run.
+          (result) => (result._tag === "Changed" && Array.some([...result.added, ...result.removed], (grant) => grant.role === "uses") ? reconcile : Effect.void),
+          ),
 
         /** The network's OIDC rules, with their ids. New: the Worker calls it one deploy later. */
         oidcRules: () =>
@@ -2232,7 +2314,10 @@ export class Network extends Cloudflare.DurableObject<Network>()(
  * and `capacity` what the host says its grants may add up to. Both numbers only grow, at least to the time in
  * milliseconds (`HostIndex.nextNumber`), even past records this object lost. Long-polls wait here for `rv` to move.
  * The `Network` objects hold the grants themselves; this object is written before them and after, so a change it holds
- * as pending is applied again until the network has it.
+ * as pending is applied again until the network has it (or, for a network that does not use the host yet, until it does:
+ * at most `HostIndex.maxPending` wait). It also holds the host's identity (`key`: the public key it enrolled, and when;
+ * `enroll`: the SHA-256 of the one enrollment code that works, and its expiry), the one place the Worker reads a host's
+ * key from, on every request, so that revoking it (`revokeKey`) or deleting the host (`wipe`) stops the host at once.
  */
 export class Hosts extends Cloudflare.DurableObject<Hosts>()(
   "Hosts",
@@ -2289,6 +2374,13 @@ export class Hosts extends Cloudflare.DurableObject<Hosts>()(
               }
               const asked = HostIndex.intend(before, seq, grant);
               const entry: HostIndex.Entry = free === true && grant !== undefined ? { ...asked, free: true } : asked;
+              // Grants the networks do not take yet wait here: not without end.
+              if (grant !== undefined && before?.grant === undefined) {
+                const waiting = (yield* txn.list<number>({ prefix: "pending:" })).size;
+                if (waiting >= HostIndex.maxPending) {
+                  return { _tag: "TooManyPending", reason: `${waiting} grants of this host wait for their networks to use it (mk access add uses host:<id>): revoke some first` } satisfies HostIndex.Intended;
+                }
+              }
               const capacity = yield* txn.get<HostIndex.Capacity>("capacity");
               if (grant !== undefined && capacity !== undefined) {
                 const listed = yield* txn.list<HostIndex.Entry>({ prefix: "network:" });
@@ -2358,6 +2450,77 @@ export class Hosts extends Cloudflare.DurableObject<Hosts>()(
             return HostIndex.freeFull(entries, network, { seq: 0, grant, free: true }, capacity);
           }),
 
+        /**
+         * What the host's owner offered, as asked last (`HostIndex.offered`): each network's grant, `pending` while the
+         * network has not taken it because it does not use the host, and the networks that hold an entry, which a closed
+         * key's sockets are closed in.
+         */
+        offers: () =>
+          Effect.gen(function* () {
+            const entries = yield* storage.list<HostIndex.Entry>({ prefix: "network:" });
+            const resourceVersion = (yield* storage.get<number>("rv")) ?? 0;
+            const capacity = yield* storage.get<HostIndex.Capacity>("capacity");
+            return { resourceVersion, networks: HostIndex.offered(entriesOf(entries)), ...(capacity === undefined ? {} : { capacity }) };
+          }),
+
+        /** Forgets all this object holds of the host: its key, its code, its index and its capacity. For a deleted host, whose grants were revoked. */
+        wipe: () => storage.deleteAll(),
+
+        /** The names of the networks that hold an entry of this host: where its sockets may be open. */
+        networkNames: () => Effect.map(storage.list<HostIndex.Entry>({ prefix: "network:" }), (entries) => Array.map(entriesOf(entries), ([network]) => network)),
+
+        /** The host's public key now, if it enrolled one: what the API checks each of its tokens against. */
+        publicKey: () => Effect.map(storage.get<{ readonly publicKey: HostsWire.HostKey }>("key"), (key) => key?.publicKey),
+
+        /** The host's key and enrollment, as its record shows them. */
+        keys: () =>
+          Effect.gen(function* () {
+            const key = yield* storage.get<{ readonly publicKey: HostsWire.HostKey; readonly enrolledAt: number }>("key");
+            const code = yield* storage.get<{ readonly digest: string; readonly expiresAt: number }>("enroll");
+            return { ...(key === undefined ? {} : { key }), ...(code === undefined ? {} : { enrollmentExpiresAt: code.expiresAt }) };
+          }),
+
+        /** Keeps the digest of a new enrollment code, which replaces any earlier one: good once, until `expiresAt`. */
+        mint: (digest: string, expiresAt: number) => storage.put("enroll", { digest, expiresAt }),
+
+        /**
+         * Spends the enrollment code whose digest is `digest` at `now` for `publicKey`, which becomes the host's key (it
+         * replaces any earlier one, so a host that lost its key enrolls again with a new code). In one transaction, so
+         * two hosts racing for one code never both get it. `Refused` for a code that is wrong, spent, replaced or out.
+         */
+        redeem: (digest: string, now: number, publicKey: HostsWire.HostKey) =>
+          storage.transaction((txn) =>
+            Effect.gen(function* () {
+              const code = yield* txn.get<{ readonly digest: string; readonly expiresAt: number }>("enroll");
+              if (code === undefined || code.digest !== digest || code.expiresAt <= now) return { _tag: "Refused" as const };
+              const replaced = (yield* txn.get("key")) !== undefined;
+              yield* txn.delete("enroll");
+              yield* txn.put("key", { publicKey, enrolledAt: now });
+              return { _tag: "Enrolled" as const, replaced };
+            })
+          ).pipe(Effect.orDie),
+
+        /** Replaces the key `from` by `publicKey`, only while `from` is the key still (a rotation that raced another does not win). */
+        rotate: (from: HostsWire.HostKey, publicKey: HostsWire.HostKey, now: number) =>
+          storage.transaction((txn) =>
+            Effect.gen(function* () {
+              const key = yield* txn.get<{ readonly publicKey: HostsWire.HostKey }>("key");
+              if (key === undefined || key.publicKey.x !== from.x) return false;
+              yield* txn.put("key", { publicKey, enrolledAt: now });
+              return true;
+            })
+          ).pipe(Effect.orDie),
+
+        /** Forgets the host's key and any code, as a revoke or a delete says: its tokens stop at once. Whether it had a key. */
+        revokeKey: () =>
+          storage.transaction((txn) =>
+            Effect.gen(function* () {
+              const key = yield* txn.get("key");
+              yield* txn.delete(["key", "enroll"]);
+              return key !== undefined;
+            })
+          ).pipe(Effect.orDie),
+
         /** The changes asked that no network applied yet, as when a Worker stopped between the two: to apply again. */
         pending: () =>
           Effect.gen(function* () {
@@ -2425,8 +2588,8 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
     return Effect.gen(function* () {
       const database = state.raw.storage;
       const index = yield* Sqlite.reverseIndex(database).pipe(Effect.orDie);
-      // The API's own roles (`api:self`): written in a transaction of this object, with no index to feed.
-      const permissions = yield* Access.open({ database, id: state.id.toString(), owns: (object) => object.type === "api", outbox: false, index }).pipe(Effect.orDie);
+      // The API's own roles (`api:self`) and the owners of hosts (`host:<id>#owner`): written in a transaction of this object, which also keeps the index of who owns which host (`settleHosts`).
+      const permissions = yield* Access.open({ database, id: state.id.toString(), owns: (object) => object.type === "api" || object.type === "host", outbox: true, index }).pipe(Effect.orDie);
       // The networks an account owned move into the index, as their own outboxes would deliver them (`Migrate.accounts`).
       yield* Migrate.accounts({
         store: stored(state.storage),
@@ -2475,7 +2638,98 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
           Array.map((entry) => entry.object.id),
         );
 
+      /**
+       * Hands the outbox of the owners of hosts to the index that lists by account (`Access.indexed`), as the networks'
+       * outboxes reach it, here in the same object: each batch delivered, then forgotten. A stop between leaves entries
+       * pending, which the next call delivers again (the index skips what it has). The API's own roles are no one's to list.
+       */
+      const settleHosts = Effect.gen(function* () {
+        for (;;) {
+          const entries = yield* permissions.shard.outbox.pending(PermissionsOutbox.defaultBatch);
+          const last = Array.last(entries);
+          if (Option.isNone(last)) return;
+          const listed = Access.indexed(entries);
+          if (listed.length > 0) yield* index.deliver(permissions.shard.outbox.source, listed);
+          yield* permissions.shard.outbox.ack(last.value.seq);
+        }
+      }).pipe(Effect.orDie);
+
+      /** The account that owns the host, if one does: `account:<uuid>`. */
+      const ownerOfHost = (host: string) =>
+        Effect.map(Access.read(permissions, Access.hostScope(host)).pipe(Effect.orDie), (held) =>
+          Array.findFirst(Access.grantsOf(Access.hostScope(host), held), (grant) => grant.role === "owner").pipe(Option.map((grant) => grant.subject), Option.getOrUndefined));
+
+      /** Writes (or takes back) the owner of the host, in a transaction of this object that also holds `inside`. */
+      const writeHost = <A>(host: string, change: Access.Change, inside: Effect.Effect<A, never, RuntimeContext>) =>
+        storage.transaction(() =>
+          Effect.gen(function* () {
+            const result = yield* inside;
+            yield* Access.write(permissions, Access.hostScope(host), change).pipe(Effect.orDie);
+            return result;
+          })
+        ).pipe(
+          Effect.orDie,
+          Effect.tapCause(() => permissions.shard.invalidate),
+          Effect.tap(() => settleHosts),
+        );
+
       return {
+        /**
+         * Makes the host `host` (`hostclaim:<id>`), owned by `owner` (`account:<uuid>`) or, without one, by nobody: the API's
+         * admins manage it, as for hosts an operator of the deployment makes. `Exists` with who owns it when it is made
+         * already; `Limit` for an account that owns `HostsWire.maxHostsPerAccount` already. The claim and the owner's role
+         * are one write, so no two accounts ever own an id. An admin takes an ownerless host over by naming an owner (`Adopted`).
+         */
+        hostClaim: (host: string, owner: string | undefined, now: number) =>
+          Effect.gen(function* () {
+            const claim = yield* storage.get<{ readonly createdAt: number }>(`hostclaim:${host}`);
+            const current = claim === undefined ? undefined : yield* ownerOfHost(host);
+            if (claim !== undefined) {
+              if (current === undefined && owner !== undefined) {
+                yield* writeHost(host, { adds: [{ role: "owner", subject: owner }], removes: [] }, Effect.void);
+                return { _tag: "Adopted" as const, createdAt: claim.createdAt };
+              }
+              return { _tag: "Exists" as const, createdAt: claim.createdAt, ...(current === undefined ? {} : { owner: current }) };
+            }
+            if (owner !== undefined) {
+              const owned = yield* index.lookup({ subject: { type: "account", id: String.slice(owner, "account:".length) }, objectType: "host", relation: "owner", limit: HostsWire.maxHostsPerAccount }).pipe(Effect.orDie);
+              if (owned.length >= HostsWire.maxHostsPerAccount) return { _tag: "Limit" as const, max: HostsWire.maxHostsPerAccount };
+            }
+            yield* writeHost(host, { adds: owner === undefined ? [] : [{ role: "owner", subject: owner }], removes: [] }, storage.put(`hostclaim:${host}`, { createdAt: now }));
+            return { _tag: "Created" as const, createdAt: now, ...(owner === undefined ? {} : { owner }) };
+          }),
+
+        /** The host's claim: when it was made and who owns it, or none for an id nobody made. */
+        hostGet: (host: string) =>
+          Effect.gen(function* () {
+            const claim = yield* storage.get<{ readonly createdAt: number }>(`hostclaim:${host}`);
+            if (claim === undefined) return undefined;
+            const owner = yield* ownerOfHost(host);
+            return { createdAt: claim.createdAt, ...(owner === undefined ? {} : { owner }) };
+          }),
+
+        /** Whether `who` owns the host (the engine's check). */
+        hostAuthorize: (host: string, who: Access.Who) => Access.can(permissions, { scope: Access.hostScope(host), roles: ["owner"], who }).pipe(Effect.orDie),
+
+        /** Forgets the host and its owner, in one write: its id is free. Whether it was made. */
+        hostRelease: (host: string) =>
+          Effect.gen(function* () {
+            const claim = yield* storage.get(`hostclaim:${host}`);
+            if (claim === undefined) return false;
+            const owner = yield* ownerOfHost(host);
+            yield* writeHost(host, { adds: [], removes: owner === undefined ? [] : [{ role: "owner", subject: owner }] }, storage.delete(`hostclaim:${host}`));
+            return true;
+          }),
+
+        /** The hosts `player` owns, at most `limit`, from the index of the owners' roles. */
+        hostsOf: (player: string, limit: number) =>
+          Effect.gen(function* () {
+            yield* settleHosts;
+            const owned = yield* index.lookup({ subject: { type: "account", id: player }, objectType: "host", relation: "owner", limit }).pipe(Effect.orDie);
+            const names = Array.map(owned, (entry) => entry.object.id);
+            return yield* Effect.forEach(names, (host) => Effect.map(storage.get<{ readonly createdAt: number }>(`hostclaim:${host}`), (claim) => ({ host, createdAt: claim?.createdAt ?? 0 })), { concurrency: 1 });
+          }),
+
         /** A one-time code for a player a login server vouches for; their name is updated with it. */
         login: (player: Player) =>
           Effect.gen(function* () {
@@ -2828,7 +3082,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
     // Who runs relays and manages networks: issuers of short-lived tokens, never a static one. Without any, only
     // instances and the issuer routes answer.
     const operators = yield* Config.schema(Schema.fromJsonString(Operators), "MINEKUBE_OPERATORS").pipe(Config.withDefault([]));
-    const hostOperators = Array.filter(operators, (operator) => operator.role === "host");
     const domain = yield* Config.String("MINEKUBE_NETWORK_DOMAIN").pipe(Config.withDefault("localhost"));
     // Where players get a login code, such as Minekube's hub; an API without login servers names none.
     const loginHub = yield* Config.option(Config.String("MINEKUBE_LOGIN_HUB"));
@@ -2853,6 +3106,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
     // networks of one account: Minekube's Cloud Games for Minekube's API. An API without one grants nothing on its own.
     const defaultHost = yield* Config.option(Config.schema(Schema.fromJsonString(DefaultHost), "MINEKUBE_DEFAULT_HOST"));
 
+    /** The network uses `host`, as the default host serves it (`network#uses@host`): written idempotently, so the API's free grant finds both halves. Whether it does. */
+    const usesHost = (network: string, host: string) =>
+      Effect.map(networks.getByName(network).change(network, { adds: [{ role: "uses", subject: `host:${host}` }], removes: [] }), (changed) => changed._tag === "Changed");
+
     /**
      * Grants the default host `network` of `player` with its free grant, as one of the account's `perAccount`, through
      * the same steps as an admin's grant: `Hosted` when the network may have the host now, `Full` while the host's free
@@ -2869,6 +3126,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const { host, grant, perAccount } = defaultHost.value;
         const claim = yield* accounts().hostFor(player, network, perAccount);
         if (claim !== "Pending") return none;
+        // The account asked for instances, so its network uses the host: its half of the grant, which the API writes for it.
+        if (!(yield* usesHost(network, host))) return none;
         const set = yield* grants.set(host, network, grant, { free: true });
         if (set._tag === "Full") return { _tag: "Full", reason: set.reason } as const;
         if (set._tag === "Exists") {
@@ -2876,7 +3135,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           // its free network for another.
           yield* grants.settle(host);
           const hosts = yield* networks.getByName(network).hosts();
-          if (!Array.some(hosts, (granted) => granted.host === host)) {
+          if (!Array.some(hosts, (granted) => granted.host === host && granted.uses && granted.grant !== undefined)) {
             yield* accounts().release(player, network);
             return none;
           }
@@ -2895,11 +3154,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const none = { _tag: "None" } as const;
         if (Option.isNone(defaultHost) || defaultHost.value.unowned !== true) return none;
         const { host, grant } = defaultHost.value;
+        // The network is an admin's own, which the API's default host serves without being asked: it uses it, too.
+        if (!(yield* usesHost(network, host))) return none;
         const set = yield* grants.set(host, network, grant, { free: true });
         if (set._tag === "Exists") {
           yield* grants.settle(host);
           const granted = yield* networks.getByName(network).hosts();
-          return Array.some(granted, (other) => other.host === host) ? ({ _tag: "Hosted" } as const) : none;
+          return Array.some(granted, (other) => other.host === host && other.uses && other.grant !== undefined) ? ({ _tag: "Hosted" } as const) : none;
         }
         return set._tag === "Applied" || set._tag === "Done" ? ({ _tag: "Hosted" } as const) : none;
       });
@@ -3020,10 +3281,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const guessed = (id: string) =>
       Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => throttled(`enrollment ${request.headers["cf-connecting-ip"] ?? id}`));
 
-    /** The host whose token an operator with the role `host` covers: the token's subject. */
-    const hostOf = (token: string) =>
-      Identity.trusted(token, hostOperators).pipe(
-        Effect.mapBoth({ onSuccess: ({ subject }) => subject, onFailure: ({ reason }) => Unauthorized.make({ reason: `Hosts only: ${reason}` }) }),
+    /**
+     * The host whose own key signed `token`, for requests to `origin`: the key it enrolled, read now (`Hosts.publicKey`),
+     * so a revoked key stops working at once. Short-lived, and signed for each request (`Identity.hostToken`).
+     */
+    const hostOf = (token: string, origin: string) =>
+      Identity.hostToken(token, { origin, key: (host) => inRuntime(hostIndexes.getByName(host).publicKey()) }).pipe(
+        Effect.mapError(({ reason }) => Unauthorized.make({ reason: `Hosts only: ${reason}` })),
       );
 
     const middleware = Layer.mergeAll(
@@ -3055,7 +3319,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           return yield* Effect.provideService(httpEffect, Caller, managing);
         })),
       Layer.succeed(HostToken, {
-        bearer: (httpEffect, { credential }) => Effect.provideServiceEffect(httpEffect, Host, Effect.map(hostOf(Redacted.value(credential)), (id) => ({ id }))),
+        bearer: (httpEffect, { credential }) =>
+          Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const id = yield* hostOf(Redacted.value(credential), new URL(request.originalUrl).origin);
+            return yield* Effect.provideService(httpEffect, Host, { id });
+          }),
       }),
       Layer.succeed(RelayToken, { bearer: operator("relay", "Relays only") }),
       Layer.succeed(AdminToken, {
@@ -3532,12 +3801,44 @@ export default class Api extends Cloudflare.Worker<Api>()(
             return removed._tag === "Removed" && removed.join !== undefined ? { join: removed.join } : {};
           })));
 
-    /** Admins only in v0: which host runs a network's managed instances. */
-    const admins = Effect.gen(function* () {
+    /**
+     * Lets the request's manager at the host `host` if it owns it (`host#owner`, the engine's check in the `Accounts`
+     * object) or is an admin of the API (`isApiAdmin`: an operator is one), else says why not. 404 for an id nobody made.
+     * Answers the host's claim: when it was made and who owns it.
+     */
+    const hostManager = Effect.fn(function* (host: string) {
+      const claim = yield* accounts().hostGet(host);
+      if (claim === undefined) return yield* NotFound.make({ reason: `No host ${host}: make it with mk hosts create ${host}` });
       const caller = yield* Manager;
+      if (caller._tag === "Account" && (yield* accounts().hostAuthorize(host, Access.account(caller.player.id)))) return claim;
       const admin = yield* isApiAdmin(caller);
-      if (!admin.admin) return yield* Forbidden.make({ reason: "Only admins of the API grant hosts" });
+      if (admin.admin) return claim;
+      return yield* Forbidden.make({ reason: `${host} belongs to ${claim.owner === undefined ? "nobody: only admins of this API manage it" : "another account"}` });
     });
+
+    /** The host as its owner sees it: its claim, its key, and a pending enrollment code's expiry. */
+    const hostRecordOf = (host: string, claim: { readonly createdAt: number; readonly owner?: string }) =>
+      Effect.gen(function* () {
+        const kept = yield* hostIndexes.getByName(host).keys();
+        const now = yield* Clock.currentTimeMillis;
+        return {
+          host,
+          ...(claim.owner === undefined ? {} : { owner: claim.owner }),
+          createdAt: claim.createdAt,
+          ...(kept.key === undefined ? {} : { key: kept.key }),
+          ...(kept.enrollmentExpiresAt === undefined || kept.enrollmentExpiresAt <= now ? {} : { enrollmentExpiresAt: kept.enrollmentExpiresAt }),
+        } satisfies HostsWire.HostRecord;
+      });
+
+    /** Closes the sockets of `host` in every network that holds a grant of it: its key is no longer who it was. */
+    const closedHost = (host: string) =>
+      Effect.gen(function* () {
+        const names = yield* hostIndexes.getByName(host).networkNames();
+        yield* Effect.forEach(names, (name) => networks.getByName(name).closeHost(host), { concurrency: 4, discard: true });
+      });
+
+    /** A new enrollment code: `mkh_` and 32 random bytes. */
+    const newEnrollmentCode = Effect.map(Effect.flatMap(SecureRandom.SecureRandom, (random) => random.randomBytes(32)), (bytes) => `${HostsWire.enrollmentPrefix}${Managed.base32(bytes)}`);
 
     /**
      * The networks that grant `host`, as its index has them once what it holds as pending was applied again: with
@@ -3553,26 +3854,164 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     const granting = HttpApiBuilder.group(MinekubeApi, "grant", (handlers) =>
       handlers
-        // The index first, then the network, which holds the grant: a Worker that stops between leaves it to the
-        // host's next read (`HostIndex.ts`).
+        // The host's half of hosting a network: its owner (or an admin of the API) offers it. The network's half is the
+        // role `uses` (`Network.setGrant` applies the grant only while it is there). The index first, then the network,
+        // which holds the grant: a Worker that stops between leaves it to the host's next read (`HostIndex.ts`).
         .handle("grant", ({ params, payload }) =>
           Effect.gen(function* () {
-            yield* admins;
+            yield* hostManager(params.host);
             const fault = yield* faultOf;
             const granted = yield* grants.set(params.host, params.network, payload, { fault });
-            if (granted._tag === "OverCapacity") return yield* Wire.Conflict.make({ reason: `${params.host} cannot take this grant of ${params.network}: ${granted.reason}` });
+            if (granted._tag === "OverCapacity" || granted._tag === "TooManyPending") return yield* Wire.Conflict.make({ reason: `${params.host} cannot take this grant of ${params.network}: ${granted.reason}` });
             if (granted._tag === "Superseded") return yield* superseded(params.network, params.host);
+            // Kept as the host's offer, not applied, until the network says it uses the host.
+            return { applied: granted._tag !== "Unused" };
           }))
         // 204 only once the network took the grant away.
         .handle("revoke", ({ params }) =>
           Effect.gen(function* () {
-            yield* admins;
+            yield* hostManager(params.host);
             const fault = yield* faultOf;
             const revoked = yield* grants.set(params.host, params.network, undefined, { fault });
             if (revoked._tag !== "Applied" && revoked._tag !== "Done") return yield* superseded(params.network, params.host);
             if (!revoked.had) return yield* NotFound.make({ reason: `${params.network} grants ${params.host} nothing` });
           }))
-        .handle("granted", ({ params }) => Effect.andThen(admins, grantedTo(params.host))));
+        .handle("granted", ({ params }) =>
+          Effect.gen(function* () {
+            yield* hostManager(params.host);
+            yield* grants.settle(params.host);
+            return yield* hostIndexes.getByName(params.host).offers();
+          })));
+
+    /** An account's hosts and the admins' (`Hosts.ts`): the claim of an id, its enrollment codes and its key. */
+    const hostAccounts = HttpApiBuilder.group(MinekubeApi, "hosts", (handlers) =>
+      handlers
+        .handle("list", () =>
+          Effect.gen(function* () {
+            const caller = yield* Manager;
+            if (caller._tag !== "Account") return yield* Forbidden.make({ reason: "Hosts belong to accounts: sign in with mk login to list yours" });
+            const owned = yield* accounts().hostsOf(caller.player.id, HostsWire.maxHostsPerAccount);
+            return yield* Effect.forEach(owned, ({ host, createdAt }) => hostRecordOf(host, { createdAt, owner: `account:${caller.player.id}` }), { concurrency: 4 });
+          }))
+        .handle("put", ({ params, payload }) =>
+          Effect.gen(function* () {
+            const caller = yield* Manager;
+            const admin = (yield* isApiAdmin(caller)).admin;
+            if (!admin && caller._tag !== "Account") return yield* Forbidden.make({ reason: "Hosts belong to accounts: sign in with mk login to make one" });
+            const named = payload.owner;
+            if (named !== undefined) {
+              if (!admin) return yield* Forbidden.make({ reason: "Only admins of this API name another owner of a host" });
+              if (!Schema.is(Schema.String.check(Schema.isPattern(/^account:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u)))(named)) {
+                return yield* BadRequest.make({ reason: "The owner is an account: account:<uuid>" });
+              }
+              if (!(yield* accounts().known(String.slice(named, "account:".length)))) return yield* BadRequest.make({ reason: `No ${named}: a player gets an account with mk login` });
+            }
+            if (!admin && Option.isSome(defaultHost) && defaultHost.value.host === params.host) {
+              return yield* Forbidden.make({ reason: `${params.host} is the host this API grants on its own: pick another id` });
+            }
+            // An account makes its own; an operator's host has no owner until an admin names one.
+            const owner = named ?? (caller._tag === "Account" ? `account:${caller.player.id}` : undefined);
+            const now = yield* Clock.currentTimeMillis;
+            const claimed = yield* accounts().hostClaim(params.host, owner, now);
+            if (claimed._tag === "Limit") return yield* Wire.Conflict.make({ reason: `You own ${claimed.max} hosts, the most one account may: delete one first (mk hosts delete)` });
+            if (claimed._tag === "Exists") {
+              const mine = caller._tag === "Account" && claimed.owner === `account:${caller.player.id}`;
+              if (!mine && !admin) return yield* Wire.Conflict.make({ reason: `The host id ${params.host} is taken: pick another` });
+              if (named !== undefined && claimed.owner !== undefined && claimed.owner !== named) {
+                return yield* Wire.Conflict.make({ reason: `${params.host} belongs to ${claimed.owner} already` });
+              }
+            }
+            return yield* hostRecordOf(params.host, { createdAt: claimed.createdAt, ...(claimed._tag === "Created" || claimed._tag === "Adopted" ? (owner === undefined ? {} : { owner }) : claimed.owner === undefined ? {} : { owner: claimed.owner }) });
+          }))
+        .handle("get", ({ params }) =>
+          Effect.gen(function* () {
+            const claim = yield* hostManager(params.host);
+            return yield* hostRecordOf(params.host, claim);
+          }))
+        // Its key first, so no token of it works, then its grants (each network takes its own away, which stops its
+        // instances on the host), then what the host holds, and last the id: a delete that stops midway is run again.
+        .handle("delete", ({ params }) =>
+          Effect.gen(function* () {
+            yield* hostManager(params.host);
+            const index = hostIndexes.getByName(params.host);
+            yield* index.revokeKey();
+            yield* closedHost(params.host);
+            const names = yield* index.networkNames();
+            yield* Effect.forEach(names, (name) => grants.set(params.host, name, undefined), { concurrency: 4, discard: true });
+            yield* index.wipe();
+            yield* accounts().hostRelease(params.host);
+          }))
+        .handle("enrollment", ({ params }) =>
+          Effect.gen(function* () {
+            yield* hostManager(params.host);
+            const code = yield* newEnrollmentCode;
+            const digest = yield* Accounts.digest(code);
+            const expiresAt = (yield* Clock.currentTimeMillis) + HostsWire.enrollmentLifetime;
+            yield* hostIndexes.getByName(params.host).mint(digest, expiresAt);
+            return { code, expiresAt };
+          }).pipe(withWebCrypto))
+        .handle("revokeKey", ({ params }) =>
+          Effect.gen(function* () {
+            yield* hostManager(params.host);
+            yield* hostIndexes.getByName(params.host).revokeKey();
+            yield* closedHost(params.host);
+          })));
+
+    /** A host enrolls (`Hosts.ts`): the code is its credential, shown once with the key it makes and proof that it holds it. */
+    const hostEnrolling = HttpApiBuilder.group(MinekubeApi, "hostEnroll", (handlers) =>
+      handlers.handle("enroll", ({ params, payload, request }) =>
+        Effect.gen(function* () {
+          const origin = new URL(request.originalUrl).origin;
+          const digest = yield* Accounts.digest(payload.code);
+          const proved = yield* Effect.result(Identity.hostProof(payload.proof, { host: params.host, key: payload.publicKey, origin, purpose: "enroll", bind: digest }));
+          if (proved._tag === "Failure") return yield* Unauthorized.make({ reason: `The proof does not check out: ${proved.failure.reason}` });
+          const claim = yield* accounts().hostGet(params.host);
+          const now = yield* Clock.currentTimeMillis;
+          const redeemed = claim === undefined ? undefined : yield* hostIndexes.getByName(params.host).redeem(digest, now, payload.publicKey);
+          if (claim === undefined || redeemed === undefined || redeemed._tag === "Refused") {
+            // Only a code that let nobody in counts against the address, as a join's token does (`guessed`).
+            yield* guessed(params.host);
+            return yield* Unauthorized.make({ reason: "The enrollment code is unknown, used, replaced or ran out: ask the host's owner for a new one (mk hosts enroll)" });
+          }
+          // A host that enrolled again (its key was lost) is no longer who its earlier key said: what that key opened ends.
+          if (redeemed.replaced) yield* closedHost(params.host);
+          return yield* hostRecordOf(params.host, claim);
+        }).pipe(withWebCrypto)));
+
+    /** A host reads and changes itself, by a token of its own key. */
+    const hostSelf = HttpApiBuilder.group(MinekubeApi, "hostSelf", (handlers) =>
+      handlers
+        .handle("self", () =>
+          Effect.gen(function* () {
+            const { id } = yield* Host;
+            yield* throttled(`host ${id}`);
+            const claim = yield* accounts().hostGet(id);
+            if (claim === undefined) return yield* NotFound.make({ reason: `No host ${id}` });
+            return yield* hostRecordOf(id, claim);
+          }))
+        .handle("rotate", ({ payload, request }) =>
+          Effect.gen(function* () {
+            const { id } = yield* Host;
+            yield* throttled(`host ${id}`);
+            const index = hostIndexes.getByName(id);
+            const current = yield* index.publicKey();
+            if (current === undefined) return yield* Unauthorized.make({ reason: `${id} has no enrolled key` });
+            const proved = yield* Effect.result(Identity.hostProof(payload.proof, {
+              host: id,
+              key: payload.publicKey,
+              origin: new URL(request.originalUrl).origin,
+              purpose: "rotate",
+              bind: payload.publicKey.x,
+            }));
+            if (proved._tag === "Failure") return yield* BadRequest.make({ reason: `The proof does not check out: ${proved.failure.reason}` });
+            const now = yield* Clock.currentTimeMillis;
+            if (!(yield* index.rotate(current, payload.publicKey, now))) {
+              return yield* Unauthorized.make({ reason: "The key changed meanwhile: another rotation came first" });
+            }
+            const claim = yield* accounts().hostGet(id);
+            if (claim === undefined) return yield* NotFound.make({ reason: `No host ${id}` });
+            return yield* hostRecordOf(id, claim);
+          })));
 
     /** The words of a hostname for a refusal: the bare address is `@` in the path, and "the bare address" to a person. */
     const named = (network: string, hostname: string) => (hostname === apex ? `the bare address of ${network}` : `${hostname}.${network}`);
@@ -3779,6 +4218,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             const result = yield* networks.getByName(params.network).change(params.network, asked);
             if (result._tag !== "Changed") return yield* refusedChange(result);
             yield* followed(params.network, result.evicted);
+            // A host the network uses now applies the grants its owner offered it: they were waiting for this half.
+            const used = Array.filter(result.added, (grant) => grant.role === "uses");
+            yield* Effect.forEach(used, (grant) => grants.settle(String.slice(grant.subject, "host:".length)), { concurrency: 4, discard: true });
             return { added: result.added, removed: result.removed };
           }))
         .handle("check", ({ params, query }) =>
@@ -3902,8 +4344,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       }));
 
     /**
-     * A host's socket to a network that grants it (`Network.fetch`), with a token an operator with the role `host`
-     * covers: the network's managed instances the host runs, and each change of them.
+     * A host's socket to a network that grants it (`Network.fetch`), with a token the host's own key signed: the
+     * network's managed instances the host runs, and each change of them.
      */
     const hostSocket = HttpRouter.add("GET", "/v1/networks/:network/host", (request) =>
       Effect.gen(function* () {
@@ -3912,8 +4354,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const { network } = yield* HttpRouter.params;
         if (network === undefined || !Schema.is(NetworkName)(network)) return text(404, "Not found");
         const bearer = Option.getOrUndefined(Option.map(String.match(request.headers.authorization ?? "", /^Bearer (.+)$/iu), (match) => match[1] ?? ""));
-        if (bearer === undefined) return text(401, "Hosts only: show a token an operator with the role host covers");
-        const host = yield* Effect.result(hostOf(bearer));
+        if (bearer === undefined) return text(401, "Hosts only: show a token the host's own key signed");
+        const host = yield* Effect.result(hostOf(bearer, new URL(request.originalUrl).origin));
         if (host._tag === "Failure") return text(401, host.failure.reason);
         const { [hostHeader]: _, ...headers } = request.headers;
         return yield* networks.getByName(network).fetch(request.modify({ headers: { ...headers, [hostHeader]: host.success, [networkHeader]: network } }));
@@ -3922,7 +4364,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const routes = yield* HttpApiBuilder.layer(MinekubeApi).pipe(
       Layer.merge(connect),
       Layer.merge(hostSocket),
-      Layer.provide([instance, join, relay, admin, instances, hosts, granting, routing, accessApi, apiAccessApi, players, issuer, login, session, account]),
+      Layer.provide([instance, join, relay, admin, instances, hosts, granting, hostAccounts, hostEnrolling, hostSelf, routing, accessApi, apiAccessApi, players, issuer, login, session, account]),
       Layer.provide(middleware),
       Layer.provide([Etag.layer, platform, Path.layer]),
       HttpRouter.toHttpEffect,

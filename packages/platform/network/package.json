@@ -10,6 +10,7 @@
     ".": "./src/index.ts",
     "./Access": "./src/Access.ts",
     "./Connector": "./src/Connector.ts",
+    "./Hosts": "./src/Hosts.ts",
     "./Instances": "./src/Instances.ts",
     "./InstancesClient": "./src/InstancesClient.ts",
     "./LabelSelector": "./src/LabelSelector.ts",

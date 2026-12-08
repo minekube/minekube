@@ -10,7 +10,8 @@
  * ```
  *
  * A subject is `account:<id>` (`Minekube.player(name)` looks the id up through the API at plan, so a name is read once),
- * `oidc:<rule id>` (`Minekube.Oidc`'s `subject`) or `servers:<network>` (`Minekube.serversOf`). One tuple belongs to one
+ * `oidc:<rule id>` (`Minekube.Oidc`'s `subject`), `servers:<network>` (`Minekube.serversOf`) or `host:<id>`
+ * (`Minekube.host`), which only the role `uses` takes: the host the network runs its instances on. One tuple belongs to one
  * resource: two resources that give the same role to the same subject take it from each other when one goes.
  */
 import { type AccessSubject, type NetworkRole, type Role, type ApiRole } from "@minekube/network/Access";
@@ -24,7 +25,7 @@ export interface AccessProps {
   /** The network the role is on; without it, the API's own roles (`admin`, `login_server`), which only its admins give. */
   readonly network?: string;
   readonly role: Role;
-  /** Who has the role: `account:<id>`, `oidc:<rule id>` or `servers:<network>`. */
+  /** Who has the role: `account:<id>`, `oidc:<rule id>`, `servers:<network>` or `host:<id>`. */
   readonly subjects: ReadonlyArray<AccessSubject>;
 }
 
@@ -74,7 +75,7 @@ export class InvalidAccess extends Schema.TaggedError<InvalidAccess, { readonly 
 }
 
 const apiRoles: ReadonlyArray<Role> = ["admin", "login_server"] satisfies ReadonlyArray<ApiRole>;
-const networkRoles: ReadonlyArray<Role> = ["owner", "admin", "deployer", "join", "allocator"] satisfies ReadonlyArray<NetworkRole>;
+const networkRoles: ReadonlyArray<Role> = ["owner", "admin", "deployer", "join", "allocator", "uses"] satisfies ReadonlyArray<NetworkRole>;
 
 /** Whether `role` is one `network` has (a network's roles), or the API has (no network). */
 const fits = (network: string | undefined, role: Role) => Array.contains(network === undefined ? apiRoles : networkRoles, role);

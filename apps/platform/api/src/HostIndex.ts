@@ -15,7 +15,7 @@
  * milliseconds (`nextNumber`). Should a network still hold a newer number than the index's latest change, the index asks
  * that change again past it (`rebase`), rather than take it for applied.
  */
-import type { Grant } from "@minekube/network/Instances";
+import { type Grant, sameGrant as sameGrants } from "@minekube/network/Instances";
 import { Array, Cause, Effect } from "effect";
 import { dual } from "effect/Function";
 
@@ -81,15 +81,11 @@ export const intend: {
   (entry: Entry | undefined, seq: number, grant: Grant | undefined): Entry;
 } = dual(3, (entry: Entry | undefined, seq: number, grant: Grant | undefined): Entry => ({ seq, ...withGrant(grant), ...withShown(entry?.shown) }));
 
-/** Whether two grants are the same, field by field. */
+/** Whether two grants are the same, every field (`Instances.sameGrant`); two absent ones are. */
 export const sameGrant: {
   (b: Grant | undefined): (a: Grant | undefined) => boolean;
   (a: Grant | undefined, b: Grant | undefined): boolean;
-} = dual(2, (a: Grant | undefined, b: Grant | undefined): boolean =>
-  a === undefined || b === undefined
-    ? a === b
-    : a.maxRunning === b.maxRunning && a.maxMemoryMiB === b.maxMemoryMiB && a.maxVolumeMiB === b.maxVolumeMiB && a.maxInstances === b.maxInstances &&
-      a.egress === b.egress && a.sleepAfterSeconds === b.sleepAfterSeconds);
+} = dual(2, (a: Grant | undefined, b: Grant | undefined): boolean => (a === undefined || b === undefined ? a === b : sameGrants(a, b)));
 
 const fields = ["maxRunning", "maxMemoryMiB", "maxVolumeMiB"] as const;
 const units: Readonly<Record<(typeof fields)[number], string>> = { maxRunning: "servers running", maxMemoryMiB: "MiB of memory", maxVolumeMiB: "MiB of volumes" };
@@ -177,6 +173,19 @@ export const shownOf = (entries: Iterable<readonly [string, Entry]>): ReadonlyAr
 };
 
 /**
+ * A host's grants as its owner reads them: each network's grant as asked last, and `pending` while the network has not
+ * applied it, because it does not use the host (`SetGrant`, `Unused`): then the host does not see it.
+ */
+export const offered = (entries: Iterable<readonly [string, Entry]>): ReadonlyArray<Shown & { readonly pending?: true }> => {
+  const offers: Array<Shown & { readonly pending?: true }> = [];
+  for (const [network, entry] of entries) {
+    if (entry.grant === undefined) continue;
+    offers.push({ network, grant: entry.grant, ...(entry.free === true ? { free: true as const } : {}), ...(sameGrant(entry.shown, entry.grant) ? {} : { pending: true as const }) });
+  }
+  return offers;
+};
+
+/**
  * What a network keeps of the last change of a host's grant it applied: its number, the grant it set (none for a
  * revoke), and whether the host had a grant before it, so applying that change again answers what the first time did.
  */
@@ -208,8 +217,12 @@ export const fence: {
   return { _tag: "Superseded", seq: last.seq };
 });
 
-/** What a network answers a change of a host's grant (`Network.setGrant`, `fence`). */
-export type SetGrant = { readonly _tag: "Applied" | "Done"; readonly had: boolean } | { readonly _tag: "Superseded"; readonly seq: number };
+/**
+ * What a network answers a change of a host's grant (`Network.setGrant`, `fence`). `Unused` for a grant of a host the
+ * network does not use (`network#uses@host`): the network's half is missing, so nothing is applied, the change stays
+ * pending in the index and the host never hears of it, until the network says it uses the host. A revoke is never `Unused`.
+ */
+export type SetGrant = { readonly _tag: "Applied" | "Done"; readonly had: boolean } | { readonly _tag: "Superseded"; readonly seq: number } | { readonly _tag: "Unused" };
 
 /**
  * What the index answers a change asked of it: its number; why it would take the host past its capacity; or, for a
@@ -219,6 +232,7 @@ export type SetGrant = { readonly _tag: "Applied" | "Done"; readonly had: boolea
 export type Intended =
   | { readonly _tag: "Intended"; readonly seq: number }
   | { readonly _tag: "OverCapacity"; readonly reason: string }
+  | { readonly _tag: "TooManyPending"; readonly reason: string }
   | { readonly _tag: "Exists" }
   | { readonly _tag: "Full"; readonly reason: string };
 
@@ -246,6 +260,9 @@ export interface Fault {
   readonly effect: Effect.Effect<void>;
 }
 
+/** The most grants a host's index holds pending at once, that no network applied yet: unused ones wait, so their number is held. */
+export const maxPending = 64;
+
 /** How often a change is asked again past a network's newer number before its answer stands. */
 const rebases = 3;
 
@@ -266,6 +283,8 @@ export const make = <E, R>({ index, network }: { readonly index: (host: string) 
       let at = seq;
       for (let tries = 0; ; tries++) {
         const result = yield* network(name).setGrant(host, grant, at);
+        // The network does not use the host (yet): the change stays asked and pending, which the next read of the index, or the network's saying it uses the host, applies.
+        if (result._tag === "Unused") return result;
         if (result._tag !== "Superseded") {
           yield* faultAt("set", fault);
           yield* index(host).applied(name, at);

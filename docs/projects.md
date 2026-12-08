@@ -29,12 +29,12 @@ export default Alchemy.Stack("mein-spiel", { providers: Minekube.providers(), st
 | `Minekube.Network` | Ein Netzwerk, Besitzer ist das Konto des Stacks; ein anderer Name ersetzt. Löschen lässt es stehen, bis die API es löschen kann | gebaut |
 | `Minekube.Access`, `Minekube.Oidc` | Wer welche Rolle auf einem Netzwerk (oder der API) hat, und welche Tokens eines OIDC-Issuers eine Rolle halten (`Minekube.player`, `Minekube.serversOf`); ersetzt `Minekube.Rule`, siehe [network.md](network.md#zugriff-und-rollen-minekubepermissions) | gebaut |
 | `Minekube.Instance` | Ein Server des Netzwerks als `ensure`-Request; ein neuer `spec` ist eine neue Generation | gebaut (`Paper.spec`, `Minestom.spec`; Volumes gehören zur Spec; keine Arten, keine `kind`-Hilfen) |
-| `Minekube.Grant` | Was ein Host für ein Netzwerk höchstens betreibt | gebaut, nur für Admins, bis Hosts Konten gehören |
+| `Minekube.Grant` | Was ein Host für ein Netzwerk höchstens betreibt, bis `until`; das Angebot des Eigentümers des Hosts, das Netzwerk sagt mit der Rolle `uses` (`Minekube.Access`, `Minekube.host(id)`), dass es den Host nutzt | gebaut, Schritt B vom 8. Dezember |
 | `Minekube.Paper.Bundle`, `Minestom.Bundle`, `Velocity.Bundle` | Ein Bundle, im eigenen Modul erklärt | gebaut |
 | `Minekube.Deployment` | Welche Bundles auf welchen Servern laufen: im Deploy eine `Version` und ein `Rollout`, in `alchemy dev` ein Watch | gebaut |
 | `Minekube.Route` | Hostname zu Instanz oder Selektor, der Eingang ist die Route des Hostnamens `@` | gebaut am 8. Dezember, siehe [Routen](#routen-hostnamen-und-eigene-domains) |
 | `Minekube.Access`, `Oidc` | Wer welche Rolle im Netzwerk hat, CI ohne statische Tokens | geplant, siehe [network.md](network.md#zugriff-und-rollen-minekubepermissions) |
-| `Minekube.Host` | Ein Host, der einem Konto gehört, mit einem Schlüssel und einem Code für die erste Anmeldung | geplant, siehe [cloud-games.md](cloud-games.md#hosts-gehören-konten) |
+| `Minekube.Host` | Ein Host, der einem Konto gehört, mit einem Schlüssel und einem Code für die erste Anmeldung | gebaut am 8. Dezember, siehe [cloud-games.md](cloud-games.md#hosts-gehören-konten) |
 | `Minekube.ServerToken`, `TrustServers`, `LoginServer` | Bindings: die Tokens eines Servers für einen Worker, das Vertrauen eines Workers in die Server eines Netzwerks, die API als Login-Server | gebaut |
 
 Was wohin gehört:

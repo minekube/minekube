@@ -297,6 +297,7 @@ describe("Instance.encode and Instance.input", () => {
             labels: request.labels ?? {},
             desired: request.initially ?? "Running",
             wake: request.wake ?? "onRoute",
+            priority: request.priority ?? 0,
             phase: "Pending" as const,
           };
         }),

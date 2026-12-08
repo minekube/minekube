@@ -6,21 +6,24 @@
  * key, as a bundle asks through its connector.
  */
 import { BunServices } from "@effect/platform-bun";
-import { type Spec, ToHost } from "@minekube/network/Instances";
+import { type Grant, type Spec, ToHost } from "@minekube/network/Instances";
 import { loginAudience } from "@minekube/network/Access";
+import { HostKeys } from "@minekube/host";
+import * as Hosts from "@minekube/network/Hosts";
 import { MinekubeApi } from "@minekube/network/MinekubeApi";
 import { FromConnector, FromRegistry, proof, proofHeaders, Route } from "@minekube/network/Registry";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as net from "node:net";
 import { tmpdir } from "node:os";
-import { Array, Clock, ConfigProvider, Duration, Effect, Fiber, FileSystem, Layer, Option, Order, Path, Random, Redacted, Schedule, Schema, Scope, Stream, String } from "effect";
-import { SecureRandom, Signature } from "effect/crypto";
+import { Array, Clock, ConfigProvider, Duration, Effect, Fiber, FileSystem, Layer, Option, Order, Path, Random, Redacted, Ref, Schedule, Schema, Scope, Stream, String } from "effect";
+import { Digest, SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { apiBundle } from "./api-bundle.ts";
 import { managerClient, throwawayApi } from "./minekube-api.ts";
 import * as Operator from "./operator.ts";
+import { enrolledHost } from "./test-host.ts";
 
 const hex = (bytes: Uint8Array) => Array.join(Array.map(Array.fromIterable(bytes), (byte) => String.padStart(byte.toString(16), 2, "0")), "");
 
@@ -154,6 +157,7 @@ const hostSocket = (api: string, network: string, token: string, announce = true
 const services = Layer.mergeAll(
   FetchHttpClient.layer,
   Signature.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)),
+  Digest.layerWebCrypto,
 );
 
 /** Why the API refused: the reason it gave, or what failed. */
@@ -180,10 +184,10 @@ const setupWith = (settings: Readonly<Record<string, string>>) => Effect.gen(fun
   const asMk = Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ MINEKUBE_HOME: home })));
   const api = yield* asMk(throwawayApi(path.join(home, "api.log"), settings));
   const admin = yield* asMk(managerClient(api));
-  const hostJwt = yield* asMk(Operator.token("host", api));
+  const enrolled = yield* enrolledHost(api, admin, Operator.hostId);
   const relayJwt = yield* asMk(Operator.token("relay", api));
   const adminJwt = yield* asMk(Operator.token("admin", api));
-  const hostToken = Redacted.value(hostJwt);
+  const hostToken = enrolled.token;
   const relayToken = Redacted.value(relayJwt);
   const http = yield* HttpClient.HttpClient;
   /** The route a relay gets for `host`, for a login that found no instance with `wake`. */
@@ -238,7 +242,15 @@ const setupWith = (settings: Readonly<Record<string, string>>) => Effect.gen(fun
 });
 const setup = setupWith({});
 
-const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | FileSystem.FileSystem | Path.Path | HttpClient.HttpClient | ChildProcessSpawner.ChildProcessSpawner | Signature.Signature>) =>
+/** The network's half of hosting (`uses`) and then the host's grant: instances run only where both are written. */
+const granting = (admin: Effect.Success<ReturnType<typeof managerClient>>, request: { readonly params: { readonly network: string; readonly host: string }; readonly payload: Grant }) =>
+  Effect.gen(function* () {
+    yield* admin.hosts.put({ params: { host: request.params.host }, payload: {} });
+    yield* admin.access.change({ params: { network: request.params.network }, payload: { adds: [{ role: "uses", subject: `host:${request.params.host}` }] } });
+    return yield* admin.grant.grant(request);
+  });
+
+const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | FileSystem.FileSystem | Path.Path | HttpClient.HttpClient | ChildProcessSpawner.ChildProcessSpawner | Signature.Signature | Digest.Digest>) =>
   Effect.runPromise(effect.pipe(
     Effect.scoped,
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test's entry point.
@@ -266,7 +278,7 @@ describe("managed instances", () => {
       // Without a host the network runs nothing.
       const unhosted = yield* Effect.flip(admin.instances.ensure({ ...at("main"), payload: { spec } }));
       expect(unhosted._tag === "NoHost" ? unhosted.network : unhosted._tag).toBe(alpha);
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: grant });
       const host = yield* hostSocket(api, alpha, hostToken);
       const snapshot = yield* eventually(Effect.sync(() => host.heard), (heard) => heard.length > 0, "no Snapshot");
       expect(snapshot[0]).toMatchObject({ _tag: "Snapshot", network: alpha, instances: [] });
@@ -332,7 +344,7 @@ describe("managed instances", () => {
     run(Effect.gen(function* () {
       const { api, admin, invited, alpha } = yield* setup;
       const at = (ref: string) => ({ params: { network: alpha, ref } });
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: { ...grant, maxInstances: 2 } });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: { ...grant, maxInstances: 2 } });
       const round: Spec = { ...spec, input: { map: "castle" } };
       yield* admin.instances.ensure({ ...at("round"), payload: { spec: round, initially: "Stopped" } });
       yield* admin.instances.ensure({ ...at("other"), payload: { spec, initially: "Stopped" } });
@@ -380,13 +392,13 @@ describe("managed instances", () => {
 
       // Admins see the hosts the network grants.
       const hosts = yield* admin.instances.hosts({ params: { network: alpha } });
-      expect(Array.map(hosts, ({ host, grant: granted, connected }) => [host, granted.maxInstances, connected])).toEqual([["host", 2, false]]);
+      expect(Array.map(hosts, ({ host, grant: granted, uses, connected }) => [host, granted?.maxInstances, uses, connected])).toEqual([["host", 2, true, false]]);
     })), 120_000);
 
   test("long-polls hear every change of what they show: a phase by time alone, a joined server's load and labels", () =>
     run(Effect.gen(function* () {
       const { api, admin, invited, alpha } = yield* setup;
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: grant });
 
       // Nothing joins for it: it fails NeverJoined after startWithin, and a get waiting on it hears so then.
       const created = yield* admin.instances.ensure({ params: { network: alpha, ref: "late" }, payload: { spec: { ...spec, startWithin: 10 } } });
@@ -452,7 +464,7 @@ describe("managed instances", () => {
       // before them (an ensure, a set, a wake) computes again rather than commit by the old grant.
       const version = Effect.map(admin.instances.list({ params: { network: alpha }, query: {} }), (list) => list.resourceVersion);
       const before = yield* version;
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: grant });
       const granted = yield* version;
       const host = yield* hostSocket(api, alpha, hostToken);
       yield* eventually(Effect.sync(() => host.heard), (heard) => heard.length > 0, "no Snapshot");
@@ -483,15 +495,15 @@ describe("managed instances", () => {
       // A long-poll waiting on the set as it was hears the grant at once, with its limits.
       const waiting = yield* Effect.forkScoped(Effect.timed(host.host.networks({ query: { resourceVersion: empty.resourceVersion, wait: 25 } })));
       yield* Effect.sleep("300 millis");
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: grant });
       const [took, woken] = yield* Fiber.join(waiting);
       expect(woken.networks).toEqual([{ network: alpha, grant }]);
       expect(Duration.toMillis(took)).toBeLessThan(5_000);
 
       // A grant of another host is that host's alone; an admin reads either host's set as the host does.
-      yield* admin.grant.grant({ params: { network: beta, host: "other-host" }, payload: grant });
+      yield* granting(admin, { params: { network: beta, host: "other-host" }, payload: grant });
       const larger = { ...grant, maxRunning: 3 };
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: larger });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: larger });
       const mine = yield* host.host.networks({ query: { resourceVersion: woken.resourceVersion, wait: 25 } });
       expect(mine.networks).toEqual([{ network: alpha, grant: larger }]);
       expect(mine.resourceVersion).toBeGreaterThan(woken.resourceVersion);
@@ -509,7 +521,8 @@ describe("managed instances", () => {
       yield* admin.grant.revoke({ params: { network: alpha, host: "host" } });
       const revoked = yield* Fiber.join(revoking);
       const hostsLeft = yield* admin.instances.hosts({ params: { network: alpha } });
-      expect([revoked.networks, hostsLeft]).toEqual([[], []]);
+      // The grant is gone; the network still says it uses the host.
+      expect([revoked.networks, hostsLeft]).toEqual([[], [{ host: "host", uses: true, connected: false }]]);
     })), 120_000);
 
   test("a host's capacity caps the sum of its grants, and a host asks for its networks at most so often", () =>
@@ -518,12 +531,12 @@ describe("managed instances", () => {
       const capacity = { maxRunning: 3, maxMemoryMiB: 8192, maxVolumeMiB: 0 };
       const said = yield* host.host.networks({ query: capacity });
       expect(said.capacity).toEqual(capacity);
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
-      const over = yield* Effect.flip(admin.grant.grant({ params: { network: beta, host: "host" }, payload: grant }));
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: grant });
+      const over = yield* Effect.flip(granting(admin, { params: { network: beta, host: "host" }, payload: grant }));
       expect([over._tag, over._tag === "Conflict" ? over.reason : ""]).toEqual(["Conflict", `host cannot take this grant of ${beta}: the host's grants would add up to 4 servers running, its capacity is 3`]);
       // A lower grant elsewhere makes room; a revoke always goes in.
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: { ...grant, maxRunning: 1 } });
-      yield* admin.grant.grant({ params: { network: beta, host: "host" }, payload: grant });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: { ...grant, maxRunning: 1 } });
+      yield* granting(admin, { params: { network: beta, host: "host" }, payload: grant });
       yield* admin.grant.revoke({ params: { network: alpha, host: "host" } });
       const listed = yield* admin.grant.granted({ params: { host: "host" } });
       expect([listed.capacity, listed.networks]).toEqual([capacity, [{ network: beta, grant }]]);
@@ -541,7 +554,7 @@ describe("managed instances", () => {
   test("a login that finds no instance wakes a stopped entry, and the route says starting until it is Ready", () =>
     run(Effect.gen(function* () {
       const { api, admin, hostToken, route, alpha } = yield* setup;
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: grant });
       const host = yield* hostSocket(api, alpha, hostToken);
       const entry = { "minekube.com/entry": "true" };
       yield* admin.instances.ensure({ params: { network: alpha, ref: "lobby" }, payload: { spec, labels: entry, initially: "Stopped" } });
@@ -588,7 +601,7 @@ describe("managed instances", () => {
     run(Effect.gen(function* () {
       const { api, admin, host, hostToken, route, alpha } = yield* setup;
       const at = (ref: string) => ({ params: { network: alpha, ref } });
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: { ...grant, sleepAfterSeconds: 2 } });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: { ...grant, sleepAfterSeconds: 2 } });
       const socket = yield* hostSocket(api, alpha, hostToken);
       yield* admin.instances.ensure({ ...at("lobby"), payload: { spec } });
       yield* eventually(Effect.sync(() => socket.heard), (heard) => Array.some(heard, (message) => message._tag === "Changed" && message.instance.enroll), "no Changed to enroll");
@@ -631,7 +644,7 @@ describe("managed instances", () => {
     run(Effect.gen(function* () {
       const { api, admin, host, hostToken, alpha, beta } = yield* setup;
       const at = (ref: string) => ({ params: { network: alpha, ref } });
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: grant });
       const socket = yield* hostSocket(api, alpha, hostToken);
       const round: Spec = { ...spec, input: { map: "castle" } };
       const created = yield* admin.instances.ensure({ ...at("round"), payload: { spec: round, labels: { game: "bedwars" } } });
@@ -791,7 +804,7 @@ describe("managed instances", () => {
       const path = yield* Path.Path;
       const { api, home, admin, host, hostToken, alpha } = yield* setup;
       const at = { params: { network: alpha, ref: "main" } };
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: grant });
       const socket = yield* hostSocket(api, alpha, hostToken);
       const created = yield* admin.instances.ensure({ ...at, payload: { spec, labels: { game: "parkour" } } });
 
@@ -906,18 +919,22 @@ describe("a host's grants, between its index and the networks", () => {
   const faulty = setupWith({ MINEKUBE_API_FAULTS: "true" });
 
   /** Changes what `network` grants the host, `grant` or nothing, with `fault`: the answer's status. */
-  const changeWith = (api: string, adminToken: string) => (network: string, change: typeof grant | undefined, fault?: string) =>
-    Effect.flatMap(HttpClient.HttpClient, (http) => {
+  const changeWith = (api: string, adminToken: string, admin: Effect.Success<ReturnType<typeof managerClient>>) => (network: string, change: typeof grant | undefined, fault?: string) =>
+    Effect.andThen(
+      // The network's half, so a grant is applied: it uses the host.
+      change === undefined ? Effect.void : admin.access.change({ params: { network }, payload: { adds: [{ role: "uses", subject: "host:host" }] } }),
+      Effect.flatMap(HttpClient.HttpClient, (http) => {
       const url = `${api}/v1/networks/${network}/hosts/host`;
       const request = change === undefined ? HttpClientRequest.delete(url) : HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.put(url), change);
       return http.execute(request.pipe(HttpClientRequest.bearerToken(adminToken), HttpClientRequest.setHeaders(fault === undefined ? {} : { "minekube-fault": fault })));
-    }).pipe(Effect.map((response) => response.status), Effect.orDie);
+      }),
+    ).pipe(Effect.map((response) => response.status), Effect.orDie);
 
   test("a change the Worker stopped after the index took it is applied by the host's next read, and one stopped after the network applied it is shown", () =>
     run(Effect.gen(function* () {
       const { api, admin, host, adminToken, alpha } = yield* faulty;
-      const change = changeWith(api, adminToken);
-      const hostsOf = (network: string) => Effect.map(admin.instances.hosts({ params: { network } }), Array.map(({ host, grant }) => ({ host, grant })));
+      const change = changeWith(api, adminToken, admin);
+      const hostsOf = (network: string) => Effect.map(admin.instances.hosts({ params: { network } }), Array.flatMap(({ host, grant }) => (grant === undefined ? [] : [{ host, grant }])));
 
       // Stopped after the index: the network grants nothing yet, the host's next read applies it.
       const stopped = yield* change(alpha, grant, "stop-after-intend");
@@ -934,7 +951,7 @@ describe("a host's grants, between its index and the networks", () => {
       expect([revoked, gone, after.networks]).toEqual([500, [], []]);
 
       // A revoke stopped after the index: the network still grants until the read applies it.
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: grant });
       const half = yield* change(alpha, undefined, "stop-after-intend");
       const still = yield* hostsOf(alpha);
       expect([half, still]).toEqual([500, [{ host: "host", grant }]]);
@@ -946,15 +963,15 @@ describe("a host's grants, between its index and the networks", () => {
   test("a revoke that reaches the network after a newer grant never undoes it, and is answered 409, not 204", () =>
     run(Effect.gen(function* () {
       const { api, admin, host, adminToken, alpha } = yield* faulty;
-      const change = changeWith(api, adminToken);
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
+      const change = changeWith(api, adminToken, admin);
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: grant });
       // The revoke is asked first and comes to the network a second later; a larger grant is asked and applied meanwhile.
       const revoking = yield* Effect.forkScoped(change(alpha, undefined, "pause-after-intend"));
       yield* Effect.sleep("300 millis");
       const larger = { ...grant, maxRunning: 3 };
       const granted = yield* change(alpha, larger);
       const revoked = yield* Fiber.join(revoking);
-      expect([granted, revoked]).toEqual([204, 409]);
+      expect([granted, revoked]).toEqual([200, 409]);
       const hosts = yield* admin.instances.hosts({ params: { network: alpha } });
       const read = yield* host.host.networks({ query: {} });
       expect([Array.map(hosts, ({ grant }) => grant), read.networks]).toEqual([[larger], [{ network: alpha, grant: larger }]]);
@@ -963,7 +980,7 @@ describe("a host's grants, between its index and the networks", () => {
   test("grants and revokes of several networks, crossing, stopping and coming late, end with the networks and the index alike", () =>
     run(Effect.gen(function* () {
       const { api, admin, host, adminToken, alpha, beta } = yield* faulty;
-      const change = changeWith(api, adminToken);
+      const change = changeWith(api, adminToken, admin);
       const networks = [alpha, beta, `${alpha}-3`];
       const faults = [undefined, "stop-after-intend", "stop-after-set", "pause-after-intend"];
       const flows = Array.map(Array.range(1, 36), (n) => {
@@ -972,11 +989,11 @@ describe("a host's grants, between its index and the networks", () => {
         return change(network, n % 4 === 0 ? undefined : { ...grant, maxRunning: 1 + (n % 3) }, fault);
       });
       const statuses = yield* Effect.forEach(flows, (flow) => flow, { concurrency: "unbounded" });
-      expect(Array.every(statuses, (status) => [204, 404, 409, 500].includes(status))).toBe(true);
+      expect(Array.every(statuses, (status) => [200, 204, 404, 409, 500].includes(status))).toBe(true);
       // A read settles what stayed pending; then the index and every network say the same, and stay so.
       const read = yield* host.host.networks({ query: {} });
       const held = yield* Effect.forEach(networks, (network) =>
-        Effect.map(admin.instances.hosts({ params: { network } }), (hosts) => Array.map(hosts, ({ grant }) => ({ network, grant }))), { concurrency: 1 });
+        Effect.map(admin.instances.hosts({ params: { network } }), (hosts) => Array.flatMap(hosts, ({ grant }) => (grant === undefined ? [] : [{ network, grant }]))), { concurrency: 1 });
       const byNetwork = Order.mapInput(Order.String, ({ network }: { readonly network: string }) => network);
       expect(Array.sort(read.networks, byNetwork)).toEqual(Array.sort(Array.flatten(held), byNetwork));
       const again = yield* host.host.networks({ query: {} });
@@ -1158,14 +1175,14 @@ describe("the default host", () => {
 
       // Once given, the API never gives it again: a raise by an admin stays, and so does a revoke.
       const raised = { ...free, maxRunning: 2 };
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: raised });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: raised });
       yield* alex.instances.ensure({ params: { network: alpha, ref: "other" }, payload: { spec, initially: "Stopped" } });
       const kept = yield* admin.instances.hosts({ params: { network: alpha } });
       expect(Array.map(kept, ({ grant }) => grant)).toEqual([raised]);
       yield* admin.grant.revoke({ params: { network: alpha, host: "host" } });
       const after = yield* Effect.flip(alex.instances.ensure({ params: { network: alpha, ref: "third" }, payload: { spec } }));
       const left = yield* admin.instances.hosts({ params: { network: alpha } });
-      expect([after._tag, left]).toEqual(["NoHost", []]);
+      expect([after._tag, Array.map(left, ({ grant }) => grant)]).toEqual(["NoHost", [undefined]]);
 
       // Another account has its own free network, past any capacity the host said: free grants share what it has.
       yield* host.host.networks({ query: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 2048 } });
@@ -1205,12 +1222,12 @@ describe("the default host", () => {
       const { admin, account, alpha, beta } = yield* hosted;
       const alex = yield* account(player(5), "Alex");
       yield* alex.account.create({ payload: { network: alpha } });
-      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: free });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: free });
       yield* admin.grant.revoke({ params: { network: alpha, host: "host" } });
       // The account's first instance: its claim of the free grant is new, yet the host's index held a change of alpha.
       const refused = yield* Effect.flip(alex.instances.ensure({ params: { network: alpha, ref: "main" }, payload: { spec } }));
       const hosts = yield* admin.instances.hosts({ params: { network: alpha } });
-      expect([refused._tag, hosts]).toEqual(["NoHost", []]);
+      expect([refused._tag, Array.map(hosts, ({ grant }) => grant)]).toEqual(["NoHost", [undefined]]);
       // Its free network is still the account's, for another of its networks.
       const other = yield* alex.account.create({ payload: { network: beta } });
       const ensured = yield* alex.instances.ensure({ params: { network: beta, ref: "main" }, payload: { spec, initially: "Stopped" } });
@@ -1266,5 +1283,189 @@ describe("the default host", () => {
       const hosts = yield* admin.instances.hosts({ params: { network: alpha } });
       const refused = yield* Effect.flip(alex.instances.ensure({ params: { network: alpha, ref: "main" }, payload: { spec } }));
       expect([hosts, refused._tag]).toEqual([[], "NoHost"]);
+    })), 120_000);
+});
+
+/**
+ * Hosts of accounts, against the local API: who owns one, how its own key enrolls, rotates and is revoked, and the two
+ * halves of hosting (the host's grant, the network's `uses`) with the instances' effective state.
+ */
+describe("hosts of accounts", () => {
+  const player = (n: number) => `00000000-0000-4000-8000-${String.padStart((0xa000 + n).toString(16), 12, "0")}`;
+  const spec1: Spec = { ...spec, resources: { memoryMiB: 512 } };
+
+  /** A host's key held in memory, enrolled with `code`, and the API as it calls it with tokens of that key. */
+  const enrolling = (api: string, host: string, code: string) =>
+    Effect.gen(function* () {
+      const kept = yield* Ref.make(Option.none<Redacted.Redacted<Hosts.HostSecret>>());
+      const store: HostKeys.KeyStore = { load: Ref.get(kept), save: (secret) => Ref.set(kept, Option.some(secret)) };
+      const record = yield* HostKeys.enroll({ host, api, code, store });
+      const credentials = yield* HostKeys.credentials({ host, api, store });
+      const client = yield* HttpApiClient.make(MinekubeApi, {
+        baseUrl: api,
+        transformClient: HttpClient.mapRequestEffect((request) => Effect.map(Effect.orDie(credentials.token), (token) => HttpClientRequest.bearerToken(request, token))),
+      });
+      return { record, store, credentials, client };
+    });
+
+  test("an account owns its hosts: another cannot read, enroll or take one, an admin can, and an id is free again once deleted", () =>
+    run(Effect.gen(function* () {
+      const { admin, account } = yield* setup;
+      const alex = yield* account(player(1), "Alex");
+      const sam = yield* account(player(2), "Sam");
+      const id = `h-${(yield* Random.nextIntBetween(0, 2 ** 30)).toString(36)}`;
+      const made = yield* alex.hosts.put({ params: { host: id }, payload: {} });
+      expect([made.host, made.owner, made.key]).toEqual([id, `account:${player(1)}`, undefined]);
+      // The same again changes nothing; another account's put is a conflict, never a takeover.
+      const again = yield* alex.hosts.put({ params: { host: id }, payload: {} });
+      expect(again.createdAt).toBe(made.createdAt);
+      const taken = yield* Effect.flip(sam.hosts.put({ params: { host: id }, payload: {} }));
+      expect(taken._tag).toBe("Conflict");
+      for (const refused of [sam.hosts.get({ params: { host: id } }), sam.hosts.enrollment({ params: { host: id } }), sam.hosts.delete({ params: { host: id } })]) {
+        const error = yield* Effect.flip(refused);
+        expect(error._tag).toBe("Forbidden");
+      }
+      const missing = yield* Effect.flip(alex.hosts.get({ params: { host: `${id}-missing` } }));
+      expect(missing._tag).toBe("NotFound");
+      const listed = yield* alex.hosts.list();
+      const others = yield* sam.hosts.list();
+      expect([Array.map(listed, ({ host }) => host), others]).toEqual([[id], []]);
+      // An account may not name another owner, or an id the API keeps; an admin makes a host nobody owns.
+      const named = yield* Effect.flip(alex.hosts.put({ params: { host: `${id}-2` }, payload: { owner: `account:${player(2)}` } }));
+      expect(named._tag).toBe("Forbidden");
+      const ownerless = yield* admin.hosts.put({ params: { host: `${id}-ops` }, payload: {} });
+      expect(ownerless.owner).toBeUndefined();
+      const opsRefused = yield* Effect.flip(alex.hosts.get({ params: { host: `${id}-ops` } }));
+      expect(opsRefused._tag).toBe("Forbidden");
+      const adopted = yield* admin.hosts.put({ params: { host: `${id}-ops` }, payload: { owner: `account:${player(2)}` } });
+      expect(adopted.owner).toBe(`account:${player(2)}`);
+      // Deleted, its id is free for anyone.
+      yield* alex.hosts.delete({ params: { host: id } });
+      const free = yield* sam.hosts.put({ params: { host: id }, payload: {} });
+      expect(free.owner).toBe(`account:${player(2)}`);
+    })), 120_000);
+
+  test("enrolls with a code once, signs for this API only, rotates its key with the old one, and revoking it stops every token and socket at once", () =>
+    run(Effect.gen(function* () {
+      const { api, account, alpha } = yield* setup;
+      const alex = yield* account(player(3), "Alex");
+      const id = `k-${(yield* Random.nextIntBetween(0, 2 ** 30)).toString(36)}`;
+      yield* alex.hosts.put({ params: { host: id }, payload: {} });
+      yield* alex.account.create({ payload: { network: alpha } });
+      const { code } = yield* alex.hosts.enrollment({ params: { host: id } });
+      expect(String.startsWith(Hosts.enrollmentPrefix)(code)).toBe(true);
+
+      // A code enrolls once; a wrong one never, and the API names nothing of why.
+      const mine = yield* enrolling(api, id, code);
+      expect(mine.record.key?.publicKey).toEqual(mine.credentials.publicKey);
+      const spent = yield* Effect.flip(enrolling(api, id, code));
+      expect(spent.reason).toContain("401");
+      const guess = yield* Effect.flip(enrolling(api, id, `${Hosts.enrollmentPrefix}wrong`));
+      expect(guess.reason).toContain("401");
+      const self = yield* mine.client.hostSelf.self();
+      expect([self.host, self.owner]).toEqual([id, `account:${player(3)}`]);
+
+      // Its token names this API's origin: one for another API, or of another key, is refused.
+      const origin = new URL(api).origin;
+      const secret = yield* Effect.flatMap(mine.store.load, Option.match({ onNone: () => Effect.die("no key"), onSome: Effect.succeed }));
+      const http = yield* HttpClient.HttpClient;
+      const statusOf = (token: string) =>
+        http.execute(HttpClientRequest.get(`${api}/v1/hosts/self`).pipe(HttpClientRequest.bearerToken(token))).pipe(Effect.map((response) => response.status), Effect.orDie);
+      const own = yield* Effect.map(Hosts.token({ host: id, origin, secret }), Redacted.value);
+      const elsewhere = yield* Effect.map(Hosts.token({ host: id, origin: "https://other.example", secret }), Redacted.value);
+      const stranger = yield* Hosts.generateKey;
+      const forged = yield* Effect.map(Hosts.token({ host: id, origin, secret: stranger.secret }), Redacted.value);
+      const longLived = yield* Effect.map(Hosts.token({ host: id, origin, secret, lifetime: Hosts.tokenLifetime + 60 }), Redacted.value);
+      const statuses = yield* Effect.forEach([own, elsewhere, forged, longLived, "garbage"], statusOf, { concurrency: 1 });
+      expect(statuses).toEqual([200, 401, 401, 401, 401]);
+
+      // A socket of the host is open to a network that granted it; rotating the key replaces the old one at once.
+      const rotated = yield* HostKeys.rotate({ host: id, api, current: mine.credentials, store: mine.store });
+      expect(rotated).not.toEqual(mine.credentials.publicKey);
+      const oldKey = yield* statusOf(own);
+      expect(oldKey).toBe(401);
+      const next = yield* HostKeys.credentials({ host: id, api, store: mine.store });
+      const nextToken = yield* next.token;
+      const newKey = yield* statusOf(Redacted.value(nextToken));
+      expect(newKey).toBe(200);
+
+      // The owner revokes the key: nothing of it works, and the host enrolls again with a new code.
+      yield* alex.hosts.revokeKey({ params: { host: id } });
+      const afterRevoke = yield* statusOf(Redacted.value(nextToken));
+      expect(afterRevoke).toBe(401);
+      const revoked = yield* alex.hosts.get({ params: { host: id } });
+      expect(revoked.key).toBeUndefined();
+      const again = yield* alex.hosts.enrollment({ params: { host: id } });
+      const back = yield* enrolling(api, id, again.code);
+      expect(back.record.key).toBeDefined();
+    })), 120_000);
+
+  test("hosts a network where both halves are written, holds the rest back as asked for, and an instance says why it waits", () =>
+    run(Effect.gen(function* () {
+      const { api, account, alpha, beta } = yield* setup;
+      const alex = yield* account(player(4), "Alex");
+      const id = `c-${(yield* Random.nextIntBetween(0, 2 ** 30)).toString(36)}`;
+      yield* alex.hosts.put({ params: { host: id }, payload: {} });
+      yield* alex.account.create({ payload: { network: alpha } });
+      yield* alex.account.create({ payload: { network: beta } });
+      const { code } = yield* alex.hosts.enrollment({ params: { host: id } });
+      const mine = yield* enrolling(api, id, code);
+
+      // The host's half alone runs nothing: the owner of the host sees it waits, the host sees nothing of the network, and it is no host of it.
+      const offered = yield* alex.grant.grant({ params: { network: alpha, host: id }, payload: { maxRunning: 2, maxMemoryMiB: 4096, maxVolumeMiB: 0 } });
+      expect(offered.applied).toBe(false);
+      const waiting = yield* alex.grant.granted({ params: { host: id } });
+      expect(Array.map(waiting.networks, ({ network, pending }) => [network, pending])).toEqual([[alpha, true]]);
+      const unseen = yield* mine.client.host.networks({ query: {} });
+      expect(unseen.networks).toEqual([]);
+      const refused = yield* Effect.flip(alex.instances.ensure({ params: { network: alpha, ref: "a" }, payload: { spec: spec1 } }));
+      expect(refused._tag).toBe("NoHost");
+
+      // The network's half joins it: now the host sees the network, and instances run on it.
+      yield* alex.access.change({ params: { network: alpha }, payload: { adds: [{ role: "uses", subject: `host:${id}` }] } });
+      const seen = yield* eventually(mine.client.host.networks({ query: {} }), (answer) => answer.networks.length === 1, "the host did not see alpha");
+      expect(Array.map(seen.networks, ({ network, pending }) => [network, pending])).toEqual([[alpha, undefined]]);
+      const first = yield* alex.instances.ensure({ params: { network: alpha, ref: "first" }, payload: { spec: spec1, initially: "Stopped" } });
+      expect(first.host).toBe(id);
+
+      // Both run within the grant. The host's owner lowers it to one: the newer is held back (its desire stays Running).
+      yield* alex.instances.set({ params: { network: alpha, ref: "first" }, payload: { desired: "Running" } });
+      yield* alex.instances.ensure({ params: { network: alpha, ref: "second" }, payload: { spec: spec1 } });
+      yield* alex.grant.grant({ params: { network: alpha, host: id }, payload: { maxRunning: 1, maxMemoryMiB: 4096, maxVolumeMiB: 0 } });
+      const second = yield* eventually(
+        alex.instances.get({ params: { network: alpha, ref: "second" }, query: {} }),
+        (record) => record._tag === "Managed" && Array.some(record.conditions ?? [], ({ type }) => type === "OverQuota"),
+        "second was not held back",
+      );
+      expect(second._tag === "Managed" ? second.desired : undefined).toBe("Running");
+      const firstNow = yield* alex.instances.get({ params: { network: alpha, ref: "first" }, query: {} });
+      expect(firstNow._tag === "Managed" ? firstNow.conditions : undefined).toBeUndefined();
+      // A higher priority takes the room the other had.
+      const promoted = yield* alex.instances.set({ params: { network: alpha, ref: "second" }, payload: { priority: 10 } });
+      expect(promoted._tag === "Managed" ? promoted.priority : undefined).toBe(10);
+      const demoted = yield* eventually(
+        alex.instances.get({ params: { network: alpha, ref: "first" }, query: {} }),
+        (record) => record._tag === "Managed" && Array.some(record.conditions ?? [], ({ type }) => type === "OverQuota"),
+        "first was not held back",
+      );
+      expect(demoted._tag === "Managed" ? demoted.desired : undefined).toBe("Running");
+      const runs = yield* alex.instances.get({ params: { network: alpha, ref: "second" }, query: {} });
+      expect(runs._tag === "Managed" ? runs.conditions : undefined).toBeUndefined();
+
+      // The network takes its half back: the grant stays the host's, and the instances wait with NoGrant, nothing deleted.
+      yield* alex.access.change({ params: { network: alpha }, payload: { removes: [{ role: "uses", subject: `host:${id}` }] } });
+      const left = yield* eventually(
+        alex.instances.get({ params: { network: alpha, ref: "second" }, query: {} }),
+        (record) => record._tag === "Managed" && Array.some(record.conditions ?? [], ({ type }) => type === "NoGrant"),
+        "second did not say NoGrant",
+      );
+      expect(left._tag === "Managed" ? left.desired : undefined).toBe("Running");
+      const still = yield* alex.grant.granted({ params: { host: id } });
+      expect(Array.map(still.networks, ({ network }) => network)).toEqual([alpha]);
+
+      // Deleting the host takes every grant of it, and the instances wait for another.
+      yield* alex.hosts.delete({ params: { host: id } });
+      const gone = yield* alex.instances.hosts({ params: { network: alpha } });
+      expect(Array.filter(gone, (granted) => granted.host === id && granted.grant !== undefined)).toEqual([]);
     })), 120_000);
 });

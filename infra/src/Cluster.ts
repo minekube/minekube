@@ -123,22 +123,19 @@ export const rule = Effect.fn("Cluster.rule")(function* (namespace: string, acco
 
 /**
  * The Minekube API's operators in a stage whose relay runs in the cluster: the service accounts `relay` and `mk-admin`
- * in `namespace`, and the hosts in `hosts`, by their tokens for `audience`, the API's URL.
+ * in `namespace`, by their tokens for `audience`, the API's URL. A host is no operator: it has a key of its own
+ * (`Minekube.Host`).
  */
 export const operators = Effect.fn("Cluster.operators")(function* (options: {
   readonly namespace: string;
   readonly audience: string;
-  /** Hosts of managed instances, such as Cloud Games': a network still has to grant one before it runs anything. */
-  readonly hosts: ReadonlyArray<{ readonly namespace: string; readonly account: string }>;
 }) {
   const { namespace, audience } = options;
   const relay = yield* rule(namespace, "relay", audience);
   const admin = yield* rule(namespace, "mk-admin", audience);
-  const hosts = yield* Effect.forEach(options.hosts, (host) => rule(host.namespace, host.account, audience), { concurrency: 1 });
   return [
     { role: "relay", ...relay },
     { role: "admin", ...admin },
-    ...Array.map(hosts, (host) => ({ role: "host" as const, ...host })),
   ] satisfies ReadonlyArray<Operator>;
 });
 

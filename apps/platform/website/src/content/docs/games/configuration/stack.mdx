@@ -46,7 +46,8 @@ export default Alchemy.Stack(
 | `Minekube.Deployment` | Which bundles run on which servers: `bundles`, `network`, `on` and an optional `message` that describes the version. |
 | `Minekube.Access` | Who has a role on the network (`owner`, `admin`, `deployer`, `allocator`, `join`), or on the API when it names no network: `Minekube.Access(id, { network, role, subjects })`, with accounts (`Minekube.player(name)`), OIDC rules and `Minekube.serversOf(network)` as subjects. Declares exactly the roles it names. |
 | `Minekube.Oidc` | Which tokens of an OpenID issuer count, for a subject exact or by prefix: `Minekube.Oidc(id, { network, issuer, subject })`; give it the `join` role to let servers in (see [Let servers in](/networks/let-servers-in)) or `deployer` for CI without a static token. |
-| `Minekube.Grant` | What a host runs for a network, at most. Only an admin of the API grants for now. |
+| `Minekube.Host` | A host owned by the account the stack signs in as, with a key of its own. Until it enrolled, `enrollmentCode` is a one-time secret (15 minutes) to hand to the host, such as in a Kubernetes Secret. Removing it deletes the host and every grant of it. |
+| `Minekube.Grant` | What a host offers a network, at most, and until when (`limits.until`): the host's half, written by the host's owner or an admin of the API. A network runs on the host where it also says it uses it: `Minekube.Access` with the role `uses` and the subject `Minekube.host(id)`. |
 | `Minekube.ServerToken`, `Minekube.TrustServers`, `Minekube.LoginServer` | Bindings, below. |
 
 - **The stack and your code share one model: the API's requests.** The props of `Minekube.Instance` are the API's `ensure` request, the same type `Instances.ensure` takes in a bundle and `mk instances` sends. The stack is the declarative owner of what it declares: it plans, compares, changes and, when you take a resource out, deletes it. A server your code started itself is the code's.

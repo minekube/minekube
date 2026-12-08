@@ -7,7 +7,9 @@
  * what the host serves and the grant allows, before anything is applied.
  *
  * The host runs in your cluster (`packages/hosts/kubernetes`), joins the Minekube API this stack uses (MINEKUBE_API:
- * Minekube's, or your own) with its Kubernetes service account's token, and learns its grants from there.
+ * Minekube's, or your own) with a key of its own, enrolled with the code `Minekube.Host` asks for, and learns its grants
+ * from there. A network runs on it where both agree: you grant it (`Minekube.Grant`), and the network's owner says it uses
+ * your host (`Minekube.Access` with the role `uses`, in the customer's own stack or with `mk access add uses host:<id>`).
  */
 import * as Minekube from "@minekube/alchemy";
 import * as Alchemy from "alchemy";
@@ -17,14 +19,17 @@ export default Alchemy.Stack(
   "acme-hosting",
   { providers: Minekube.providers(), state: Alchemy.localState() },
   Effect.gen(function* () {
-    // The host's id at the API: the subject of its tokens, a Kubernetes service account.
-    const host = yield* Config.String("ACME_HOST").pipe(Config.withDefault("system:serviceaccount:acme-games:acme-host"));
+    // The host at the API, owned by the account this stack signs in as. Until it has enrolled, `enrollmentCode` is the secret
+    // its Kubernetes Secret gets (`packages/hosts/kubernetes`): it works once, for 15 minutes.
+    const id = yield* Config.String("ACME_HOST").pipe(Config.withDefault("acme-host"));
+    const host = yield* Minekube.Host("AcmeHost", { host: id });
     // A customer's network on it: what the host gives, as the host decides. An instance that runs always needs `always` in `wake`.
+    // `until` ends the offer: afterwards the network's instances stop and say GrantExpired.
     yield* Minekube.Grant("Customer", {
       network: "customer",
-      host,
+      host: host.host,
       limits: { maxRunning: 4, maxMemoryMiB: 8192, maxVolumeMiB: 20_480, wake: ["onRoute", "manual"] },
     });
-    return { host };
+    return { host: id, enrolled: host.enrolled };
   }),
 );

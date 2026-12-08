@@ -10,13 +10,14 @@ import { apex, NetworkRoute } from "@minekube/network/Routes";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { Array, Clock, ConfigProvider, Effect, FileSystem, Layer, Path, Random, Redacted, Schedule, Schema, Scope, Stream, String } from "effect";
-import { SecureRandom, Signature } from "effect/crypto";
+import { Digest, SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { apiBundle } from "./api-bundle.ts";
 import { managerClient, throwawayApi } from "./minekube-api.ts";
 import * as Operator from "./operator.ts";
+import { enrolledHost } from "./test-host.ts";
 
 const cli = `${import.meta.dir}/cli.ts`;
 
@@ -87,6 +88,7 @@ const hostSocket = (api: string, network: string, token: string) =>
 const services = Layer.mergeAll(
   FetchHttpClient.layer,
   Signature.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)),
+  Digest.layerWebCrypto,
 );
 
 /** A Minekube home whose cache holds the API bundle, built once for this file: each test's home links its cache here. */
@@ -102,9 +104,9 @@ const setup = Effect.gen(function* () {
   const api = yield* asMk(throwawayApi(path.join(home, "api.log")));
   const admin = yield* asMk(managerClient(api));
   const relayJwt = yield* asMk(Operator.token("relay", api));
-  const hostJwt = yield* asMk(Operator.token("host", api));
+  const enrolled = yield* enrolledHost(api, admin, Operator.hostId);
   const relayToken = Redacted.value(relayJwt);
-  const hostToken = Redacted.value(hostJwt);
+  const hostToken = enrolled.token;
   const anonymous = yield* HttpApiClient.make(MinekubeApi, { baseUrl: api });
   const http = yield* HttpClient.HttpClient;
   /** The route a relay gets for `host`, for a login that found no instance to go to with `wake`. */
@@ -132,7 +134,7 @@ const setup = Effect.gen(function* () {
   return { api, admin, anonymous, hostToken, route, mk, network: `routes-${run}` };
 });
 
-const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | FileSystem.FileSystem | Path.Path | HttpClient.HttpClient | ChildProcessSpawner.ChildProcessSpawner | Signature.Signature>) =>
+const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | FileSystem.FileSystem | Path.Path | HttpClient.HttpClient | ChildProcessSpawner.ChildProcessSpawner | Signature.Signature | Digest.Digest>) =>
   Effect.runPromise(effect.pipe(
     Effect.scoped,
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test's entry point.
@@ -283,6 +285,8 @@ describe("routes", () => {
   test("lead to managed instances, asleep ones too, and a login wakes one as for any route", () =>
     run(Effect.gen(function* () {
       const { api, admin, hostToken, route, network } = yield* setup;
+      // Both halves of hosting: the network uses the host, and the host offers the network room.
+      yield* admin.access.change({ params: { network }, payload: { adds: [{ role: "uses", subject: "host:host" }] } });
       yield* admin.grant.grant({ params: { network, host: "host" }, payload: { maxRunning: 2, maxMemoryMiB: 4096, maxVolumeMiB: 0 } });
       yield* hostSocket(api, network, hostToken);
       const spec = { platform: "paper", version: "26.3", resources: { memoryMiB: 1024 } } as const;

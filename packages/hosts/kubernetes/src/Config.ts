@@ -8,8 +8,16 @@ const Versions = Schema.Array(Schema.String);
 export const HostConfig = Schema.Struct({
   /** The Minekube API: the host's sockets and the instances' connectors reach it. */
   api: Schema.String,
-  /** The file with the host's token for the API: a projected service-account token for the API's audience. */
-  apiTokenFile: Schema.String,
+  /** The host's id at the API (`Minekube.Host`): the id its owner made, which its own key shows. */
+  host: Schema.String,
+  /** The Secret in the host's namespace that holds the host's key, which it makes when it enrolls. */
+  keySecret: Schema.String,
+  /**
+   * A file with the code the host enrolls its key with (a mounted Secret: `Minekube.Host`'s `enrollmentCode`), read only
+   * when the API does not take the key it holds, such as at its first start or after its key was revoked. Empty or
+   * absent when the host has enrolled.
+   */
+  enrollmentFile: Schema.optionalKey(Schema.String),
   /** The iroh relays the instances' connectors pick their home relay from. */
   relays: Schema.Array(Schema.String),
   /** The host's service account, which each network's RoleBinding names. */
@@ -63,5 +71,5 @@ export const HostConfig = Schema.Struct({
 }).annotate({ identifier: "HostConfig" });
 export type HostConfig = typeof HostConfig.Type;
 
-/** The port of the host's readiness, `GET /readyz`: 503 while the API refuses its token. */
+/** The port of the host's readiness, `GET /readyz`: 503 while the API refuses its key. */
 export const statusPort = 8080;

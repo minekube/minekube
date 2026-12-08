@@ -4,7 +4,7 @@ A network runs **managed instances** for you: a name, a spec (platform, version,
 
 ## Prerequisite: a host
 
-Without a granted host, every `ensure` fails with `NoHost`. Locally, `mk dev` in a project whose stack declares servers does it: it starts the local API and relay unless they run, grants the local process host to the dev network, and runs it, so the instances run as server processes on this machine. To grant other limits: `mk hosts grant host --network dev --max-running 4 --max-memory-mib 8192`. Granting needs an admin of the API; at the local API `mk` is that admin. At Minekube's API, each account's first network gets Cloud Games, Minekube's host, with a free quota ([Cloud limits](https://minekube.com/cloud/limits)), and other networks need an admin's grant; an API you run yourself grants hosts with `mk hosts grant` ([hosts](https://minekube.com/cloud/hosts/)).
+Without a granted host, every `ensure` fails with `NoHost`. Locally, `mk dev` in a project whose stack declares servers does it: it starts the local API and relay unless they run, grants the local process host to the dev network, and runs it, so the instances run as server processes on this machine. To offer other limits: `mk hosts grant host --network dev --max-running 4 --max-memory-mib 8192` (`--until` ends the offer). A network runs on a host where both agree: the host's owner grants (`mk hosts grant`), and the network's owner says it uses the host (`mk access add uses host:<host> --network <n>`). At the local API `mk` is the admin of both. At Minekube's API, each account's first network gets Cloud Games, Minekube's host, with a free quota ([Cloud limits](https://minekube.com/cloud/limits)), and other networks need an admin's grant and `uses`; an API you run yourself has hosts owned by accounts ([hosts](https://minekube.com/cloud/hosts/)).
 
 ## A round, in code
 
@@ -47,8 +47,8 @@ export default Paper.make(Effect.gen(function* () {
 
 | Tag | Means |
 |---|---|
-| `NoHost` | The network has no host: on an API you run yourself, its admin grants one (`mk hosts grant`, [hosts](https://minekube.com/cloud/hosts/)). |
-| `OverQuota` | The grant is used up (running count, memory, volumes). For a server of the stack, the error names the limit (`maxVolumeMiB`, ...) and what the grant allows: lower that number in its spec. A free grant at Minekube runs 1 server with 1536 MiB and keeps 2048 MiB of volumes, which `mk init`'s `main` fits. |
+| `NoHost` | The network has no host both agree on: the error says which half is missing (the network does not use the host: `mk access add uses host:<host>`; the host offers nothing, or its offer ended: `mk hosts grant`; [hosts](https://minekube.com/cloud/hosts/)). |
+| `OverQuota` | The grant is used up (running count, memory, volumes), or, as a condition in `mk instances get`, an instance still asked to run waits because the host's grants have room for fewer than the network asks: the higher `priority` (`--priority` on `ensure` and `replace`, `mk instances priority`) runs first. Its `NoGrant` and `GrantExpired` conditions say the host's offer is missing or ended; the instance runs again once it is back, with nothing redeployed. For a server of the stack, the error names the limit (`maxVolumeMiB`, ...) and what the grant allows: lower that number in its spec. A free grant at Minekube runs 1 server with 1536 MiB and keeps 2048 MiB of volumes, which `mk init`'s `main` fits. |
 | `Occupied` | Players are on it: it does not stop or take a new spec unless `force: true`, which disconnects them. |
 | `Conflict` | Another spec under that name, a stale `ifRevision` or generation, or being deleted. |
 | `Unsupported` | No host of the network runs that platform version or class. |
@@ -70,4 +70,4 @@ yield* Minekube.Deployment("Lobby", { bundles: [yield* Lobby], network, on: [lob
 
 ## CLI
 
-`mk instances list [-l selector] [-w]|get|ensure|start|stop|replace|delete|watch --network <n>` (`--if-revision` on start, stop, replace) and `mk hosts list|grant|revoke` (`--max-instances`); `--help` on each names its flags. They call the same API the SDK does, local and remote alike.
+`mk instances list [-l selector] [-w]|get|ensure|start|stop|replace|delete|watch --network <n>` (`--if-revision` on start, stop, replace), `mk instances priority <name> <n>` and `mk hosts list|create|get|enroll|grant|revoke|revoke-key|delete` (`--max-instances`); `--help` on each names its flags. They call the same API the SDK does, local and remote alike.

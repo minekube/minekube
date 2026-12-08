@@ -43,13 +43,13 @@ A host runs the managed instances of the networks that grant it: Cloud Games on 
 
 ## A host is not a member
 
-**What we chose.** A host has its own identity: an operator with the role `host`, showing a short-lived token from an issuer the API trusts. Cloud Games' host shows its cluster's projected service-account token. One host serves many networks, and each network grants it with limits: how many instances may run, how much memory and how much volume space.
+**What we chose.** A host has its own identity: an Ed25519 key it makes itself, which never leaves it. Its owner, an account, asks for a one-time code (15 minutes, single use, stored only as a hash); the host shows the code with the public key and a proof that it holds the private one, and the API keeps the public key. Every request and socket then shows a token that key signed for the API a moment ago (two minutes, at most ten accepted), which the API checks against the stored key each time, so revoking the key stops the host at once. One host serves many networks, and a network runs on it where both agree: the host's owner grants the network limits (how many instances may run, how much memory and volume space, until when), and the network's owner says it uses the host. Cloud Games' host is such a host, made by Minekube's stack.
 
-**Alternatives.** Make the host a member of each network it serves.
+**Alternatives.** Make the host a member of each network it serves. Keep an operator role for hosts, which shows a token of an issuer the API trusts, such as a cluster's service-account tokens.
 
-**Why.** A key is in at most one network, and a member's key is a server's identity. A host is neither. Grants per network keep the decision of who runs a network's servers with the network, and the limits make a grant a budget.
+**Why.** A key is in at most one network, and a member's key is a server's identity. A host is neither. An operator role would need an admin of the API to add every host and an issuer to trust a cluster's keys, which is no way for anyone to run their own host; a key the host made needs only a code its owner asked for. Two-sided consent keeps the decision of who runs a network's servers with the network, and the grant's limits make it a budget: a host cannot put a network's servers on itself, and a network cannot take a host's capacity without the host offering it.
 
-**What we accept.** Today only an admin of the API grants hosts, besides the default host; at Minekube's API, each account's first network gets Cloud Games by default, and other networks need an admin's grant for now. Hosts owned by an account, which their owner grants to their own networks, are planned.
+**What we accept.** A leaked key is a host's identity until its owner revokes it, and a revoked host must enroll again with a new code. A host nobody owns, which a deployment's operator makes, is managed by the API's admins. A grant written before the network uses the host waits, and nothing runs until both halves are there.
 
 ## A hoster needs only an API, not a marketplace
 

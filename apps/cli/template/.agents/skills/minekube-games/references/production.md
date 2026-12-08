@@ -12,7 +12,7 @@ mk network create <network>  # players join it at <network>.g.minekube.net
 ## Where the servers run
 
 - **Minekube Cloud (Cloud Games).** The servers the stack declares (`Minekube.Instance`; a project from `mk init` has `main`) run there as managed instances: `mk deploy` ensures them, a player's login wakes one, and `sleepWhenEmpty` in `src/sleep.ts` stops it again. Each account's first network gets it with a free quota, whose servers also stop after 10 minutes with no player; [Cloud limits](https://minekube.com/cloud/limits) say what one network may run. On an API you run yourself there is no host until its admin grants one, and `mk deploy` fails with `NoHost` ([hosts](https://minekube.com/cloud/hosts/), [managed instances](instances.md)).
-- **Your own machine as the host.** `mk daemon --host` runs a network's managed instances as processes, once the network grants it (`mk hosts grant`). That is what `mk dev` does locally.
+- **Your own machine as the host.** `mk daemon --host` runs a network's managed instances as processes, where the host (an account's, with a key of its own: `mk hosts create`, `mk hosts enroll`) offers the network room (`mk hosts grant`) and the network says it uses the host (`mk access add uses host:<host>`). That is what `mk dev` does locally.
 - **A server you run yourself.** Any Paper or Velocity server with the Minekube plugin joins the network with an invite (`mk network invite`), then deployments reach it by its labels.
 
 `references/akua-paper-server/` is an older Akua Package for a Paper server; its server is reachable through legacy Minekube Connect (`<endpoint>.play.minekube.net`), not in a network. Use it only if the user asks for it.

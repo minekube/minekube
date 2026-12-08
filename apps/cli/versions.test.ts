@@ -362,6 +362,9 @@ describe("instances and hosts", () => {
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const at = ["--network", network];
+        // Both halves of hosting: the network uses the host, and the host offers the network room.
+        yield* mk("hosts", "create", "host");
+        yield* mk("access", "add", "uses", "host:host", ...at);
         yield* mk("hosts", "grant", "host", ...at, "--max-running", "1", "--max-memory-mib", "2048", "--max-instances", "1");
         const spec = ["--platform", "paper", "--version", "26.3", "--memory", "1024"];
         const invalid = yield* mk("instances", "ensure", "round-1", ...at, "--platform", "paper", "--version", "26.3", "--memory", "16", "--volume", "/data=main:5");
@@ -424,6 +427,7 @@ describe("mk instances delete", () => {
     labels: {},
     desired: "Running",
     wake: "onRoute",
+    priority: 0,
     phase: "Ready",
     ...(id === undefined ? {} : { member: member(id) }),
   });

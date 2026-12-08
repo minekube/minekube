@@ -14,9 +14,9 @@ const capabilities: Capabilities = { _tag: "Capabilities", versions: { paper: ["
 const hosting: Managed.Hosting = { host, grant, capabilities };
 const nothing = Managed.usage([], [], undefined);
 const at = (now: number, version = now): Managed.At => ({ now, version });
-const conditions = (now: number, usage: Managed.Usage = nothing): Managed.Conditions => ({ ...at(now), hosting, usage });
+const conditions = (now: number, usage: Managed.Usage = nothing): Managed.Conditions => ({ ...at(now), hosting, why: "", usage });
 /** No host granted, or one that has not said what it serves. */
-const unhosted = (now: number, granted?: Managed.Hosting): Managed.Conditions => ({ ...at(now), hosting: granted, usage: nothing });
+const unhosted = (now: number, granted?: Managed.Hosting): Managed.Conditions => ({ ...at(now), hosting: granted, why: "No host runs instances for this network", usage: nothing });
 
 const spec: Spec = { platform: "paper", version: "26.3", resources: { memoryMiB: 1024 } };
 const withWorld: Spec = { ...spec, volumes: { "/data": { name: "world", sizeMiB: 5120 } } };
@@ -51,7 +51,7 @@ const observed = (slot: Managed.Slot, state: Observed["state"], reason?: Observe
 describe("ensure", () => {
   test("creates a running instance at the first generation, on the network's host", () => {
     const slot = created("main", { spec }, 1_000);
-    expect(slot).toEqual({ name: "main", generation: 1, resourceVersion: 1_000, revision: 1_000, spec, labels: {}, desired: "Running", wake: "onRoute", host, since: 1_000 });
+    expect(slot).toEqual({ name: "main", generation: 1, resourceVersion: 1_000, revision: 1_000, spec, labels: {}, desired: "Running", priority: 0, createdAt: 1_000, wake: "onRoute", host, since: 1_000 });
   });
 
   test("creates a stopped one with initially, and takes labels and wake", () => {
@@ -609,6 +609,7 @@ describe("views", () => {
       spec: kind,
       labels: { a: "b" },
       desired: "Running",
+      priority: 0,
       wake: "onRoute",
       phase: "Failed",
       reason: "NeverJoined",
@@ -738,12 +739,28 @@ describe("routed", () => {
   });
 });
 
-describe("hostingOf", () => {
-  test("the first granted host by id, with what it said it serves", () => {
-    expect(Managed.hostingOf([])).toBeUndefined();
-    const second: Managed.HostRecord = { grant: { ...grant, maxRunning: 1 } };
-    expect(Managed.hostingOf([["b", second], ["a", { grant, capabilities }]])).toEqual({ host: "a", grant, capabilities });
-    expect(Managed.hostingOf([["b", second]])).toEqual({ host: "b", grant: second.grant, capabilities: undefined });
+describe("hostingFor", () => {
+  const second: Managed.HostRecord = { grant: { ...grant, maxRunning: 1 } };
+
+  test("the first granted host by id that the network uses, with what it said it serves", () => {
+    expect(Managed.hostingFor([], new Set(), 1_000).hosting).toBeUndefined();
+    expect(Managed.hostingFor([["b", second], ["a", { grant, capabilities }]], new Set(["a", "b"]), 1_000).hosting).toEqual({ host: "a", grant, capabilities });
+    expect(Managed.hostingFor([["b", second]], new Set(["b"]), 1_000).hosting).toEqual({ host: "b", grant: second.grant, capabilities: undefined });
+  });
+
+  test("a host the network does not use, or whose grant ended, is none, and says why", () => {
+    const unused = Managed.hostingFor([["a", { grant, capabilities }]], new Set(), 1_000);
+    expect(unused.hosting).toBeUndefined();
+    expect(unused.why).toContain("mk access add uses host:<id>");
+    const ended = Managed.hostingFor([["a", { grant: { ...grant, until: 1_000 } }]], new Set(["a"]), 1_000);
+    expect(ended.hosting).toBeUndefined();
+    expect(ended.why).toContain("ended at 1970-01-01T00:00:01.000Z");
+    // The next one by id serves while the first one's grant ended.
+    expect(Managed.hostingFor([["a", { grant: { ...grant, until: 500 } }], ["b", second]], new Set(["a", "b"]), 1_000).hosting?.host).toBe("b");
+    // A grant that ends later is in force now.
+    expect(Managed.hostingFor([["a", { grant: { ...grant, until: 2_000 } }]], new Set(["a"]), 1_000).hosting?.host).toBe("a");
+    // Used with no grant yet: says the host's owner writes one.
+    expect(Managed.hostingFor([], new Set(["a"]), 1_000).why).toContain("offers this network no grant");
   });
 });
 
@@ -842,5 +859,143 @@ describe("routedTo", () => {
     const entry = { matchLabels: { "minekube.com/entry": "true" } };
     expect(Managed.routedTo([lobby, asleep, arena], entry)).toEqual(["lobby"]);
     expect(Managed.routedTo([lobby, asleep, arena], { matchLabels: { "minekube.com/instance": "arena" } })).toEqual(["arena"]);
+  });
+});
+
+describe("limits: the effective state within the host's grant", () => {
+  const record: Managed.HostRecord = { grant: { maxRunning: 2, maxMemoryMiB: 4096, maxVolumeMiB: 10_240 } };
+  const limiting = (overrides: Partial<Managed.Limiting> = {}): Managed.Limiting => ({ hosts: new Map([[host, record]]), uses: new Set([host]), now: 5_000, ...overrides });
+  /** An instance as `ensure` creates it at `now`, with its priority. */
+  const instance = (name: string, now: number, priority = 0, overrides: Partial<Managed.Slot> = {}): Managed.Slot => ({
+    ...created(name, { spec, priority }, now),
+    ...overrides,
+  });
+
+  test("holds nothing back while the grant has room, and the instances that run are what ask to run", () => {
+    const slots = [instance("a", 1_000), instance("b", 2_000), instance("c", 3_000, 0, { desired: "Stopped" })];
+    expect(Managed.limits(slots, limiting()).size).toBe(0);
+  });
+
+  test("holds the rest back as OverQuota by priority (higher first), then age (older first), then name", () => {
+    const slots = [instance("old", 1_000), instance("new", 3_000), instance("vip", 4_000, 5), instance("mid", 2_000)];
+    const held = Managed.limits(slots, limiting());
+    // Room for two: the high priority one, and the oldest of the others.
+    expect([...held]).toEqual([["mid", "OverQuota"], ["new", "OverQuota"]]);
+    // A tie of priority and age goes by name.
+    const tied = Managed.limits([instance("b", 1_000), instance("a", 1_000), instance("c", 1_000)], limiting());
+    expect([...tied]).toEqual([["c", "OverQuota"]]);
+  });
+
+  test("takes a strict prefix: a big one that does not fit keeps those after it out, even small ones", () => {
+    const big = instance("big", 1_000, 0, { spec: { ...spec, resources: { memoryMiB: 3_500 } } });
+    const small = instance("small", 2_000);
+    const smaller = instance("smaller", 3_000);
+    const held = Managed.limits([smaller, big, small], limiting());
+    // 3500 + 1024 is over the 4096 MiB: the second is out, and so is the third, though it alone would fit.
+    expect([...held]).toEqual([["small", "OverQuota"], ["smaller", "OverQuota"]]);
+  });
+
+  test("counts a held-back instance as asking to run, so it runs again once there is room", () => {
+    const slots = [instance("a", 1_000), instance("b", 2_000), instance("c", 3_000)];
+    const first = Managed.limited(slots, Managed.limits(slots, limiting()), at(5_000, 9));
+    expect(Array.map(first, (slot) => [slot.name, slot.desired, slot.limited, slot.resourceVersion, slot.since])).toEqual([["c", "Stopped", "OverQuota", 9, 5_000]]);
+    const [held] = first;
+    if (held === undefined) throw new Error("c was not held back");
+    expect(Managed.asked(held)).toBe("Running");
+    // A bigger grant: the plan takes it back to running, from its start.
+    const roomy = Managed.limits([...slots.slice(0, 2), held], limiting({ hosts: new Map([[host, { grant: { ...record.grant, maxRunning: 3 } }]]) }));
+    const again = Managed.limited([...slots.slice(0, 2), held], roomy, at(6_000, 10));
+    expect(Array.map(again, (slot) => [slot.name, slot.desired, slot.limited, slot.since])).toEqual([["c", "Running", undefined, 6_000]]);
+    // Nothing to change where the plan is what the slots are.
+    expect(Managed.limited([...slots.slice(0, 2), held], Managed.limits([...slots.slice(0, 2), held], limiting()), at(7_000, 11))).toEqual([]);
+  });
+
+  test("a host the network does not use, or with no record, is NoGrant; a grant that ended is GrantExpired", () => {
+    const slots = [instance("a", 1_000)];
+    expect([...Managed.limits(slots, limiting({ uses: new Set() }))]).toEqual([["a", "NoGrant"]]);
+    expect([...Managed.limits(slots, limiting({ hosts: new Map() }))]).toEqual([["a", "NoGrant"]]);
+    expect([...Managed.limits(slots, limiting({ hosts: new Map([[host, { grant: { ...record.grant, until: 5_000 } }]]) }))]).toEqual([["a", "GrantExpired"]]);
+    expect([...Managed.limits(slots, limiting({ hosts: new Map([[host, { grant: { ...record.grant, until: 5_001 } }]]) }))]).toEqual([]);
+  });
+
+  test("changes its reason in place, with a new version, without restarting it", () => {
+    const slot = instance("a", 1_000);
+    const [none] = Managed.limited([slot], new Map([["a", "NoGrant" as const]]), at(2_000, 3));
+    if (none === undefined) throw new Error("not held back");
+    const [expired] = Managed.limited([none], new Map([["a", "GrantExpired" as const]]), at(3_000, 4));
+    expect([expired?.limited, expired?.resourceVersion, expired?.since, expired?.desired]).toEqual(["GrantExpired", 4, 2_000, "Stopped"]);
+  });
+
+  test("a held-back instance shows its status as conditions, and is Stopped while it asks to run", () => {
+    const slot = instance("a", 1_000);
+    const [held] = Managed.limited([slot], new Map([["a", "OverQuota" as const]]), at(2_000, 3));
+    if (held === undefined) throw new Error("not held back");
+    expect(Managed.limitCondition(held)?.type).toBe("OverQuota");
+    expect(Managed.limitCondition(slot)).toBeUndefined();
+    const phased = Managed.phase(held, { member: undefined, bundles: undefined, desired: [], host: undefined }, 3_000);
+    expect(phased.phase).toBe("Stopped");
+    expect(Managed.view(held, phased, undefined).desired).toBe("Running");
+    expect(Managed.assigned(held).desired).toBe("Stopped");
+  });
+
+  test("when a grant ends by time alone, it is the earliest end among the hosts the network uses", () => {
+    const hosts = new Map<string, Managed.HostRecord>([
+      ["a", { grant: { ...record.grant, until: 9_000 } }],
+      ["b", { grant: { ...record.grant, until: 7_000 } }],
+      ["c", { grant: { ...record.grant, until: 6_000 } }],
+      ["d", { grant: { ...record.grant, until: 1_000 } }],
+    ]);
+    expect(Managed.limitsAt({ hosts, uses: new Set(["a", "b", "d"]), now: 5_000 })).toBe(7_000);
+    expect(Managed.limitsAt({ hosts, uses: new Set(["d"]), now: 5_000 })).toBeUndefined();
+  });
+});
+
+describe("set with a priority and a held-back instance", () => {
+  const held = (): Managed.Slot => {
+    const slot = created("a", { spec, priority: 1 }, 1_000);
+    const [limited] = Managed.limited([slot], new Map([["a", "OverQuota" as const]]), at(2_000, 3));
+    if (limited === undefined) throw new Error("not held back");
+    return limited;
+  };
+
+  test("changes the priority alone, without a restart", () => {
+    const slot = created("a", { spec }, 1_000);
+    const updated = Managed.set(slot, { priority: 4 }, undefined, conditions(2_000));
+    expect(updated._tag === "Set" && updated.changed && updated.slot.priority).toBe(4);
+    expect(updated._tag === "Set" && [updated.slot.since, updated.slot.generation]).toEqual([1_000, 1]);
+    const same = Managed.set(slot, { priority: 0 }, undefined, conditions(2_000));
+    expect(same._tag === "Set" && same.changed).toBe(false);
+  });
+
+  test("asking a held-back instance to run changes nothing: the plan decides when it runs", () => {
+    const slot = held();
+    const asked = Managed.set(slot, { desired: "Running" }, undefined, unhosted(3_000));
+    expect(asked._tag === "Set" && asked.changed).toBe(false);
+  });
+
+  test("stopping a held-back instance ends the hold: it is stopped, as the network asks, and stays so", () => {
+    const slot = held();
+    const stopped = Managed.set(slot, { desired: "Stopped" }, undefined, conditions(3_000));
+    expect(stopped._tag === "Set" && stopped.changed).toBe(true);
+    if (stopped._tag !== "Set") throw new Error(stopped._tag);
+    expect([stopped.slot.desired, stopped.slot.limited, Managed.asked(stopped.slot)]).toEqual(["Stopped", undefined, "Stopped"]);
+  });
+
+  test("a new spec of a held-back instance stays held back, whatever room the grant has now", () => {
+    const slot = held();
+    const replaced = Managed.set(slot, { spec: { ...spec, resources: { memoryMiB: 2048 } } }, undefined, conditions(3_000));
+    expect(replaced._tag === "Set" && [replaced.slot.generation, replaced.slot.desired, replaced.slot.limited]).toEqual([2, "Stopped", "OverQuota"]);
+  });
+
+  test("a held-back instance is not woken by a route", () => {
+    const slot = held();
+    expect(Managed.routeWake([{ slot, phase: "Stopped" }], [], { matchLabels: {} }).wake).toBeUndefined();
+  });
+});
+
+describe("refusals say why there is no host", () => {
+  test("ensure answers NoHost with the reason of the host choice", () => {
+    const refused = Managed.ensure(undefined, "a", { spec }, { ...unhosted(1_000), why: "The grant of h ended at …" });
+    expect(refused).toEqual({ _tag: "NoHost", reason: "The grant of h ended at …" });
   });
 });

@@ -73,7 +73,7 @@ In a terminal, `mk` prints in color and asks for what is missing. In a pipe or C
 | --- | --- |
 | [`network`](#mk-network) | Create and list the networks you own |
 | [`instances`](#mk-instances) | List, create and change a network's instances |
-| [`hosts`](#mk-hosts) | Choose which hosts run a network's instances |
+| [`hosts`](#mk-hosts) | Make hosts and choose which run a network's instances |
 | [`route`](#mk-route) | Choose where players go for each address of a network |
 | [`access`](#mk-access) | Who may do what on a network |
 | [`oidc`](#mk-oidc) | Let tokens of an issuer hold a role |
@@ -678,7 +678,7 @@ mk instances ensure [flags] <name>
 
 Create a managed instance with this spec, or show it if it has this spec already. Another spec is refused (Conflict): mk instances replace changes it.
 
-Its host starts it, unless --initially Stopped, and a player's login wakes a stopped one. Labels, --initially and --wake count only when it is created.
+Its host starts it, unless --initially Stopped, and a player's login wakes a stopped one. Labels, --initially, --wake and --priority count only when it is created. Where the host's grant has room for fewer than the network asks to run, the instances with the highest priority run first (mk instances get shows OverQuota on the others).
 
 | Argument | Is |
 | --- | --- |
@@ -699,6 +699,7 @@ Its host starts it, unless --initially Stopped, and a player's login wakes a sto
 | `--labels <string>` | Its labels, which pick the bundles it runs (a deployment's selector); minekube.com/entry=true makes it an entry of the network. None other of minekube.com/. As key=value pairs: game=bedwars,mode=solo. |
 | `--initially <Running\|Stopped>` | Running or Stopped when it is created. Default Running. |
 | `--wake <wake>` | onRoute: a player's login wakes it when stopped; manual: only a start does. Default onRoute. One of `onRoute`, `manual`, `always`. |
+| `--priority <n>` | Which instances run first when the host's grants allow fewer than the network asks: higher first, ties to the older instance. Default 0. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk instances start`
@@ -764,8 +765,27 @@ Give a managed instance a new spec, and new labels with --labels: a new generati
 | `--property <string>` | JVM system properties by name (-D&lt;name&gt;=&lt;value&gt;), at most 16; a value is at most 128 characters without spaces or quotes; none named minekube.*. As &lt;name&gt;=&lt;value&gt;, such as minestom.entity-view-distance=8. Repeatable. |
 | `--input <string>` | The project's own input for the instance as JSON, at most 65536 bytes: only the instance itself gets it. |
 | `--labels <string>` | Its labels, which pick the bundles it runs (a deployment's selector); minekube.com/entry=true makes it an entry of the network. None other of minekube.com/. As key=value pairs: game=bedwars,mode=solo. |
+| `--priority <n>` | Which instances run first when the host's grants allow fewer than the network asks: higher first, ties to the older instance. Default 0. |
 | `--force` | Stop or replace it even with players on; without it that is refused (Occupied). |
 | `--if-revision <n>` | Only if the instance is still at this revision (mk instances get shows it), else Conflict: compare-and-set against a change made meanwhile. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
+
+### `mk instances priority`
+
+```sh
+mk instances priority [flags] <name> <priority>
+```
+
+Set a managed instance's priority, a number: when the grants of its host have room for fewer instances than the network asks to run, the highest priorities run first (then the oldest), and the rest wait with OverQuota until there is room. Default 0.
+
+| Argument | Is |
+| --- | --- |
+| `<name>` | The managed instance's name: lowercase letters, digits and -, at most 63, as players reach it at &lt;name&gt;.&lt;network&gt;.&lt;domain&gt;. |
+| `<priority>` | Which instances run first when the host's grants allow fewer than the network asks: higher first, ties to the older instance. Default 0. |
+
+| Flag | Does |
+| --- | --- |
+| `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk instances delete`
@@ -813,7 +833,7 @@ Show a managed instance, then each change of it as it happens, until it is gone 
 mk hosts <command> [flags]
 ```
 
-Which hosts run a network's managed instances, and within which limits. Without a host, a network's ensure is refused (NoHost).
+Hosts run a network's managed instances. A host belongs to an account and has a key of its own; it runs a network where both agree: the host's owner grants the network limits (grant), and the network's owner says it uses the host (mk access add uses host:&lt;host&gt;). Without a host both agree on, a network's ensure is refused (NoHost).
 
 ### `mk hosts list`
 
@@ -823,12 +843,67 @@ Alias: `mk hosts ls`
 mk hosts list [flags]
 ```
 
-List the hosts a network granted (--network), whether each is connected, and their limits; or the networks that grant a host (--host), with their limits. The network's owner reads its hosts; --host is for admins.
+Without flags, the hosts you own, with their key. With --network, the hosts a network uses or was offered, whether each is connected, and their limits (the network's owner reads them). With --host, the networks that offer a host a grant (the host's owner or an admin reads them).
 
 | Flag | Does |
 | --- | --- |
-| `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. |
-| `--host <string>` | Instead of --network: the host's id, to list the networks that grant it, as the host itself learns them. |
+| `--network <name>` | Instead of your hosts: the hosts this network uses or was offered, whether each is connected, and their limits. |
+| `--host <string>` | Instead of your hosts: the networks that offer this host a grant, as the host itself learns them (the ones that use it), and the ones still pending. |
+| `--json` | Print it as JSON, as the API answers it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
+
+### `mk hosts create`
+
+```sh
+mk hosts create [flags] <host>
+```
+
+Make a host: an id the account owns, whose own key (made on the host, never sent anywhere) shows who it is. Networks that use it (mk access add uses host:&lt;id&gt;) and that you grant (mk hosts grant) run their instances on it. Making a host you own again changes nothing.
+
+A host belongs to an account: mk login first. At the local API, mk is an admin and makes the host without an owner.
+
+| Argument | Is |
+| --- | --- |
+| `<host>` | The host's id (mk hosts create): host for the local API's own host, else one its owner picked. |
+
+| Flag | Does |
+| --- | --- |
+| `--owner <account:<uuid>>` | Admins of the API only: the account that owns the host. An admin without --owner makes a host nobody owns, which the API's admins manage. |
+| `--json` | Print it as JSON, as the API answers it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
+
+### `mk hosts get`
+
+```sh
+mk hosts get [flags] <host>
+```
+
+Show a host: its owner and whether its key is enrolled. The host's owner or an admin of the API reads it.
+
+| Argument | Is |
+| --- | --- |
+| `<host>` | The host's id (mk hosts create): host for the local API's own host, else one its owner picked. |
+
+| Flag | Does |
+| --- | --- |
+| `--json` | Print it as JSON, as the API answers it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
+
+### `mk hosts enroll`
+
+```sh
+mk hosts enroll [flags] <host>
+```
+
+Ask for an enrollment code for a host: a secret that works once, for 15 minutes. The host makes its own key, shows the code with the key's public half and proof it holds the private one, and the API takes the key as the host's. Enrolling again replaces the key: the old one stops working at once.
+
+| Argument | Is |
+| --- | --- |
+| `<host>` | The host's id (mk hosts create): host for the local API's own host, else one its owner picked. |
+
+| Flag | Does |
+| --- | --- |
+| `--file <file>` | Write the code to this file (mode 600), the way the host reads it (--enroll-file), instead of printing it. |
 | `--json` | Print it as JSON, as the API answers it. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
@@ -838,13 +913,13 @@ List the hosts a network granted (--network), whether each is connected, and the
 mk hosts grant [flags] <host>
 ```
 
-Let a host run a network's managed instances, within limits; a grant there was is replaced.
+The host's half of hosting a network: offer it to run a network's managed instances, within limits; a grant there was is replaced. The network's half is the role uses, which its owner gives (mk access add uses host:&lt;host&gt; --network &lt;network&gt;): instances run where both are written, and until the grant ends (--until).
 
-Admins only for now: MINEKUBE_API_TOKEN, a token of the API's issuer. At the local API, mk is the admin.
+The host's owner or an admin of the API grants. At the local API, mk is the admin.
 
 | Argument | Is |
 | --- | --- |
-| `<host>` | The host's id, the subject of its token: host for the local API's own host, system:serviceaccount:&lt;namespace&gt;:&lt;name&gt; for a host in Kubernetes. |
+| `<host>` | The host's id (mk hosts create): host for the local API's own host, else one its owner picked. |
 
 | Flag | Does |
 | --- | --- |
@@ -856,6 +931,7 @@ Admins only for now: MINEKUBE_API_TOKEN, a token of the API's issuer. At the loc
 | `--sleep-after-seconds <n>` | Stop each of the network's servers once it had no player for this many seconds, whatever its game does; a join starts it again. One no join wakes (wake: manual) is left running. 0: never. Default: as the host's grant there has it, never for a new one. |
 | `--wake <wake>` | A wake mode the grant allows an instance, repeatable: onRoute, manual, always (never sleeps, and its host starts it again after a crash). An instance that asks for another runs with the next weaker one and says WakeLimited. Default: as the host's grant there has them, onRoute and manual for a new one. One of `onRoute`, `manual`, `always`. Repeatable. |
 | `--egress <limited\|open>` | Where the network's servers may connect: limited to the web's ports at a modest bandwidth, with less CPU per server, as for anyone's code; open for a network you trust. The host says what each means. Default: as the host's grant there has it, limited for a new one. |
+| `--until <time>` | The grant ends at this time (such as 2026-12-31T23:59:00Z): afterwards the network's instances on the host stop and say GrantExpired. Default: as the host's grant there has it, never for a new one. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk hosts revoke`
@@ -864,15 +940,49 @@ Admins only for now: MINEKUBE_API_TOKEN, a token of the API's issuer. At the loc
 mk hosts revoke [flags] <host>
 ```
 
-Take a network's grant from a host. Admins only for now.
+Take a network's grant from a host: its instances there stop. The host's owner or an admin of the API revokes it; the network's owner takes the role uses back instead (mk access remove uses host:&lt;host&gt;).
 
 | Argument | Is |
 | --- | --- |
-| `<host>` | The host's id, the subject of its token: host for the local API's own host, system:serviceaccount:&lt;namespace&gt;:&lt;name&gt; for a host in Kubernetes. |
+| `<host>` | The host's id (mk hosts create): host for the local API's own host, else one its owner picked. |
 
 | Flag | Does |
 | --- | --- |
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
+
+### `mk hosts revoke-key`
+
+```sh
+mk hosts revoke-key [flags] <host>
+```
+
+Revoke a host's key at once, for a key that leaked: every token of it stops working and its sockets close. Its grants stay.
+
+| Argument | Is |
+| --- | --- |
+| `<host>` | The host's id (mk hosts create): host for the local API's own host, else one its owner picked. |
+
+| Flag | Does |
+| --- | --- |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
+
+### `mk hosts delete`
+
+Alias: `mk hosts rm`
+
+```sh
+mk hosts delete [flags] <host>
+```
+
+Delete a host: its key and codes are revoked, every network's grant of it is taken away (their instances on it stop) and the id is free. Volumes and configuration on the host are never deleted.
+
+| Argument | Is |
+| --- | --- |
+| `<host>` | The host's id (mk hosts create): host for the local API's own host, else one its owner picked. |
+
+| Flag | Does |
+| --- | --- |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ## `mk route`
@@ -993,8 +1103,8 @@ Run it as an account with the role (mk login), or with MINEKUBE_API_TOKEN, a tok
 
 | Argument | Is |
 | --- | --- |
-| `<role>` | owner (everything, and who may name owners), admin (access, OIDC rules, invites; an owner is one), deployer (publish and deploy, routes; an admin is one), allocator (ensure, set and delete managed instances; an admin is one), join (who may bring a server in), or for the API admin and login_server. |
-| `<subject>` | account:&lt;Minecraft name or id&gt;, oidc:&lt;rule id&gt; (a rule of mk oidc) or servers:&lt;network&gt; (that network's servers). Repeatable. |
+| `<role>` | owner (everything, and who may name owners), admin (access, OIDC rules, invites; an owner is one), deployer (publish and deploy, routes; an admin is one), allocator (ensure, set and delete managed instances; an admin is one), join (who may bring a server in), uses (a host the network runs its instances on, given to host:&lt;host&gt;), or for the API admin and login_server. |
+| `<subject>` | account:&lt;Minecraft name or id&gt;, oidc:&lt;rule id&gt; (a rule of mk oidc), servers:&lt;network&gt; (that network's servers) or host:&lt;host&gt; (a host a network uses). Repeatable. |
 
 | Flag | Does |
 | --- | --- |
@@ -1027,8 +1137,8 @@ Run it as an account with the role (mk login), or with MINEKUBE_API_TOKEN, a tok
 
 | Argument | Is |
 | --- | --- |
-| `<role>` | owner (everything, and who may name owners), admin (access, OIDC rules, invites; an owner is one), deployer (publish and deploy, routes; an admin is one), allocator (ensure, set and delete managed instances; an admin is one), join (who may bring a server in), or for the API admin and login_server. |
-| `<subject>` | account:&lt;Minecraft name or id&gt;, oidc:&lt;rule id&gt; (a rule of mk oidc) or servers:&lt;network&gt; (that network's servers). Repeatable. |
+| `<role>` | owner (everything, and who may name owners), admin (access, OIDC rules, invites; an owner is one), deployer (publish and deploy, routes; an admin is one), allocator (ensure, set and delete managed instances; an admin is one), join (who may bring a server in), uses (a host the network runs its instances on, given to host:&lt;host&gt;), or for the API admin and login_server. |
+| `<subject>` | account:&lt;Minecraft name or id&gt;, oidc:&lt;rule id&gt; (a rule of mk oidc), servers:&lt;network&gt; (that network's servers) or host:&lt;host&gt; (a host a network uses). Repeatable. |
 
 | Flag | Does |
 | --- | --- |
@@ -1317,7 +1427,9 @@ With --host it is also the process host, which runs a network's managed instance
 | `--host` | Also run managed instances as processes on this machine (the process host), for the networks that grant the host (mk hosts grant), as the API says them live, or only those --network names: each in instances/&lt;network&gt;/&lt;name&gt; of the Minekube home, its volumes as directories in volumes/&lt;network&gt;/&lt;volume&gt;. |
 | `--network <string>` | With --host: a network whose managed instances it runs. Without it, every network that grants the host. Repeatable. |
 | `--api <api>` | With --host: the Minekube API whose networks it runs: local, a name this build knows, or a URL. Defaults to the local one (mk api). Env: `MINEKUBE_API`. |
-| `--host-token-file <string>` | With --host: a file with the host's token, read again for each request, such as a projected service-account token: an operator with the role host covers it, and its subject is the host's id. Not needed for an API on this machine, whose token mk makes and renews. |
+| `--host-id <id>` | With --host: the host's id at the API (mk hosts create). Defaults to the local API's own host, `host`. |
+| `--enroll-file <file>` | With --host: a file with an enrollment code (mk hosts enroll &lt;host&gt;, good once for 15 minutes): the host makes a key of its own, shows the code with its public half and keeps the key in --host-key-file. Removed once used. Not needed for an API on this machine, whose host mk enrolls itself. |
+| `--host-key-file <file>` | With --host: where the host keeps its key (mode 600). Defaults to a file in the slot's instances directory. |
 | `--relay <string>` | With --host: an iroh relay the instances' connectors pick their home relay from. Defaults to the local relay's (mk relay) for an API on this machine; required for any other. Repeatable. |
 | `--offline-mode` | With --host: players join the instances without a Minecraft account, as the clients of mk client do. Only for a relay nobody else reaches. |
 | `--accept-eula` | With --host: accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the instances' Paper servers. |

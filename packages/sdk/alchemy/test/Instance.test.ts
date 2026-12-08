@@ -15,9 +15,11 @@ import { dnsLabelOf } from "../src/Names.ts";
 import FixtureMinestom from "./projects/minestom/src/game.ts";
 import FixturePaper from "./projects/paper/src/game.ts";
 
+const now = 1_000_000;
 const host = (overrides: Partial<GrantedHost> = {}): GrantedHost => ({
   host: "host",
   grant: { maxRunning: 2, maxMemoryMiB: 2048, maxVolumeMiB: 5120 },
+  uses: true,
   capabilities: { _tag: "Capabilities", versions: { paper: ["26.3"], minestom: ["2026.12.07a-26.3"] }, classes: ["standard"], memorySnapshot: false },
   connected: true,
   ...overrides,
@@ -27,12 +29,12 @@ describe("an instance checked against the hosts of its network", () => {
   const props = (spec: ReturnType<typeof Paper.spec>, wake?: "onRoute" | "manual" | "always") => ({ name: "main", spec, ...(wake === undefined ? {} : { wake }) });
 
   test("passes what the host serves and the grant gives", () => {
-    const checked = checkAgainst(props(Paper.spec({ memoryMiB: 1536, volumes: { "/data": { name: "data", sizeMiB: 5120 } } })), [host()]);
+    const checked = checkAgainst(props(Paper.spec({ memoryMiB: 1536, volumes: { "/data": { name: "data", sizeMiB: 5120 } } })), [host()], now);
     expect(checked).toEqual({ refused: undefined, conditions: [] });
   });
 
   test("refuses a version or class the host does not serve, more memory or volumes than the grant gives", () => {
-    const refused = (spec: ReturnType<typeof Paper.spec>) => checkAgainst(props(spec), [host()]).refused;
+    const refused = (spec: ReturnType<typeof Paper.spec>) => checkAgainst(props(spec), [host()], now).refused;
     expect(refused(Paper.spec({ memoryMiB: 1024, version: "1.21.8" }))).toContain("paper 1.21.8");
     expect(refused(Paper.spec({ memoryMiB: 1024, class: "large" }))).toContain("class large");
     expect(refused(Paper.spec({ memoryMiB: 4096 }))).toContain("4096 MiB of memory");
@@ -40,17 +42,27 @@ describe("an instance checked against the hosts of its network", () => {
   });
 
   test("leaves it to the API where the network has no host yet, or the host said nothing of what it serves", () => {
-    expect(checkAgainst(props(Paper.spec({ memoryMiB: 1024, version: "1.21.8" })), []).refused).toBeUndefined();
+    expect(checkAgainst(props(Paper.spec({ memoryMiB: 1024, version: "1.21.8" })), [], now).refused).toBeUndefined();
     const { capabilities: _, ...silent } = host();
-    expect(checkAgainst(props(Paper.spec({ memoryMiB: 1024, version: "1.21.8" })), [silent]).refused).toBeUndefined();
+    expect(checkAgainst(props(Paper.spec({ memoryMiB: 1024, version: "1.21.8" })), [silent], now).refused).toBeUndefined();
+  });
+
+  test("leaves it to the API where no host is both used by the network and granting it in force: one not used, one without a grant, one whose grant ended", () => {
+    const spec = Paper.spec({ memoryMiB: 4096, version: "1.21.8" });
+    const { grant: _, ...withoutGrant } = host();
+    for (const unusable of [host({ uses: false }), withoutGrant, host({ grant: { maxRunning: 2, maxMemoryMiB: 2048, maxVolumeMiB: 5120, until: now - 1 } })]) {
+      expect(checkAgainst(props(spec), [unusable], now).refused).toBeUndefined();
+    }
+    // The next host that is usable is the one it is checked against.
+    expect(checkAgainst(props(spec), [host({ host: "a", uses: false }), host({ host: "b" })], now).refused).toContain("paper 1.21.8");
   });
 
   test("is no refusal for a wake the grant allows less of, but a WakeLimited condition", () => {
-    const limited = checkAgainst(props(Paper.spec({ memoryMiB: 1024 }), "always"), [host()]);
+    const limited = checkAgainst(props(Paper.spec({ memoryMiB: 1024 }), "always"), [host()], now);
     expect(limited.refused).toBeUndefined();
     expect(limited.conditions).toEqual([{ type: "WakeLimited", reason: expect.stringContaining("wake always") }]);
     const allowed = host({ grant: { maxRunning: 2, maxMemoryMiB: 2048, maxVolumeMiB: 5120, wake: ["onRoute", "always"] } });
-    expect(checkAgainst(props(Paper.spec({ memoryMiB: 1024 }), "always"), [allowed]).conditions).toEqual([]);
+    expect(checkAgainst(props(Paper.spec({ memoryMiB: 1024 }), "always"), [allowed], now).conditions).toEqual([]);
   });
 });
 

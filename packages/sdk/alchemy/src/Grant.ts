@@ -1,7 +1,9 @@
 /**
- * The host's half of hosting a network: what it runs for it, at most (`PUT /v1/networks/:network/hosts/:host`). A host
- * announces what it serves (`Capabilities`) on its own; a stack only grants it, and an instance the grant does not allow
- * is the API's to refuse, as the plan of the instance already says (`Instance`).
+ * The host's half of hosting a network: what it offers to run for it, at most (`PUT /v1/networks/:network/hosts/:host`),
+ * until `limits.until` if it says. The host's owner (or an admin of the API) writes it; the network's half is the role
+ * `uses` for the host (`Minekube.Access`), and instances run where both are there. A host announces what it serves
+ * (`Capabilities`) on its own; a stack only grants it, and an instance the grant does not allow is the API's to refuse,
+ * as the plan of the instance already says (`Instance`).
  */
 import type { Grant as GrantLimits } from "@minekube/network/Instances";
 import { isResolved } from "alchemy/Diff";
@@ -12,7 +14,7 @@ import { MinekubeApi } from "./Api.ts";
 
 export interface GrantProps {
   readonly network: string;
-  /** The host's id at the API: the subject of its tokens. */
+  /** The host's id at the API (`Minekube.Host`). */
   readonly host: string;
   readonly limits: GrantLimits;
 }

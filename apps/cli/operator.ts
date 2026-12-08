@@ -5,14 +5,14 @@ import { home } from "./installation.ts";
 
 /**
  * `mk` as the local API's issuer: the API that `mk` runs trusts tokens of a key only this machine holds
- * (`<home>/operator.json`), for its relay (`relay`), for `mk` itself (`admin`) and for a host that runs managed
- * instances (`host`, whose id is then `host`). A login server is no operator: its network has the role `login_server`
- * (`Access.ts`). Each token lives minutes, so no
- * static token exists, locally as little as deployed, where the stage's issuer takes this place (`infra/`).
+ * (`<home>/operator.json`), for its relay (`relay`) and for `mk` itself (`admin`). A host is no operator: it has a key
+ * of its own (`Hosts.ts`), which the local API's admin enrolls for the local host. A login server is no operator: its
+ * network has the role `login_server` (`Access.ts`). Each token lives minutes, so no static token exists, locally as
+ * little as deployed, where the stage's issuer takes this place (`infra/`).
  */
 export const issuer = "https://mk.localhost";
 
-/** The id of the local API's host: the subject of its tokens. */
+/** The id of the local API's host (`defaultHost`): an ownerless host, which the local API's admin manages. */
 export const hostId = "host";
 
 /**
@@ -45,7 +45,7 @@ const pair = Effect.gen(function* () {
 /** The local API's operators, for `MINEKUBE_OPERATORS`: this machine's key, for the API at `audience`. */
 export const operators = (audience: string) =>
   Effect.map(pair, ({ publicKey }): ReadonlyArray<Operator> =>
-    Array.map(["relay", "admin", "host"] as const, (role) => ({ role, issuer, audience, subject: role, match: "exact", jwks: { keys: [publicKey] } })));
+    Array.map(["relay", "admin"] as const, (role) => ({ role, issuer, audience, subject: role, match: "exact", jwks: { keys: [publicKey] } })));
 
 const Claims = Schema.Struct({ iss: Schema.String, sub: Schema.String, aud: Schema.String, iat: Schema.Finite, exp: Schema.Finite });
 
@@ -72,10 +72,10 @@ export const writeSecret = Effect.fn("writeSecret")(function* (file: string, tex
 
 /**
  * Keeps a token for `role` at the API at `audience` in `file` (mode 600) while the scope is open, renewed well before
- * it expires: the relay reads it before each request (`--api-token-file`), a host before each request and socket.
- * It never goes into an environment variable or a log.
+ * it expires: the relay reads it before each request (`--api-token-file`). It never goes into an environment variable
+ * or a log.
  */
-export const tokenFile = Effect.fn("tokenFile")(function* (role: "relay" | "host", file: string, audience: string) {
+export const tokenFile = Effect.fn("tokenFile")(function* (role: "relay", file: string, audience: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });

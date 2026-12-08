@@ -289,7 +289,7 @@ const world = (seed: number) => {
 
   /** The managed instance `name` of `network`, as `ensure` creates it, running on `host`. */
   const ensure = (network: string, name: string) => {
-    const ensured = Managed.ensure(slots.get(`${network} ${name}`), name, { spec }, { now: ++clock, version: clock, hosting: { host, grant }, usage: Managed.usage([], [], undefined) });
+    const ensured = Managed.ensure(slots.get(`${network} ${name}`), name, { spec }, { now: ++clock, version: clock, hosting: { host, grant }, why: "", usage: Managed.usage([], [], undefined) });
     if (ensured._tag === "Created") slots.set(`${network} ${name}`, ensured.slot);
   };
 
@@ -340,6 +340,7 @@ const world = (seed: number) => {
           now: ++clock,
           version: clock,
           hosting: { host, grant },
+          why: "",
           usage: Managed.usage([], [], undefined),
         });
         if (set._tag !== "Set") return undefined;

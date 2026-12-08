@@ -39,7 +39,7 @@ const world = (seed: number) => {
   /** The clock of the objects, in milliseconds, which a test may turn back. */
   const clock = { now: 1_000 };
   /** Per network: the grants it holds, and the fence of each host's last change. */
-  const networks = new Map<string, { grants: Map<string, Grant>; fences: Map<string, HostIndex.Fence> }>();
+  const networks = new Map<string, { grants: Map<string, Grant>; fences: Map<string, HostIndex.Fence>; unused: Set<string> }>();
   /** Every change an index took, as it took it: the grant the last one of each network sets is where it must end. */
   const intents: Array<{ readonly host: string; readonly network: string; readonly seq: number; readonly grant: Grant | undefined }> = [];
   const indexOf = (host: string) => {
@@ -48,7 +48,7 @@ const world = (seed: number) => {
     return found;
   };
   const networkOf = (name: string) => {
-    const found = networks.get(name) ?? { grants: new Map(), fences: new Map() };
+    const found = networks.get(name) ?? { grants: new Map(), fences: new Map(), unused: new Set<string>() };
     networks.set(name, found);
     return found;
   };
@@ -118,6 +118,8 @@ const world = (seed: number) => {
     setGrant: (host, grant, seq) =>
       step((): HostIndex.SetGrant => {
         const at = networkOf(name);
+        // A grant of a host the network does not use is not applied: the network's half is missing.
+        if (grant !== undefined && at.unused.has(host)) return { _tag: "Unused" };
         const fenced = HostIndex.fence(at.fences.get(host), seq, grant);
         if (fenced._tag !== "Apply") return fenced;
         const had = at.grants.has(host);
@@ -162,6 +164,10 @@ const world = (seed: number) => {
     capacity: (host: string, capacity: HostIndex.Capacity) => void (indexOf(host).capacity = capacity),
     /** The clock moves on. */
     tick: (ms: number) => void (clock.now += ms),
+    /** The network stops using the host (`use(…, false)`), or uses it again. */
+    use: (name: string, host: string, uses: boolean) => void (uses ? networkOf(name).unused.delete(host) : networkOf(name).unused.add(host)),
+    /** What the host's owner reads of its offers (`HostIndex.offered`). */
+    offered: (host: string) => HostIndex.offered([...indexOf(host).entries]),
   };
 };
 
@@ -368,4 +374,53 @@ describe("a host's index of the networks that grant it", () => {
       expect(w.shown("host").length).toBe(1999);
       expect(Array.some(w.shown("host"), ({ network }) => network === "n1000")).toBe(false);
     })));
+});
+
+describe("a grant of a host the network does not use", () => {
+  it("stays asked and pending, unseen by the host and listed as pending for its owner, until the network uses the host", () =>
+    run(Effect.gen(function* () {
+      const w = world(11);
+      w.use("alpha", "host", false);
+      const written = yield* w.set("host", "alpha", grantOf(2));
+      expect(written).toEqual({ _tag: "Unused" });
+      expect([w.shown("host"), w.granted("host"), w.pendingCount("host"), w.rv("host")]).toEqual([[], [], 1, 0]);
+      expect(w.offered("host")).toEqual([{ network: "alpha", grant: grantOf(2), pending: true }]);
+      // Reading again applies nothing, as long as the network does not use it.
+      yield* w.settle("host");
+      expect([w.shown("host"), w.pendingCount("host")]).toEqual([[], 1]);
+      // The network says it uses the host: the next read applies what was offered.
+      w.use("alpha", "host", true);
+      yield* w.settle("host");
+      expect(w.shown("host")).toEqual([{ network: "alpha", grant: grantOf(2) }]);
+      expect([w.pendingCount("host"), w.offered("host")]).toEqual([0, [{ network: "alpha", grant: grantOf(2) }]]);
+    })));
+
+  it("a revoke goes through whether the network uses the host or not, and a changed offer waits as pending next to the grant in force", () =>
+    run(Effect.gen(function* () {
+      const w = world(12);
+      yield* w.set("host", "alpha", grantOf(2));
+      w.use("alpha", "host", false);
+      // The network stopped using it: the grant in force stays what the host sees, a new offer waits.
+      const offeredAgain = yield* w.set("host", "alpha", grantOf(3));
+      expect(offeredAgain).toEqual({ _tag: "Unused" });
+      expect(w.shown("host")).toEqual([{ network: "alpha", grant: grantOf(2) }]);
+      expect(w.offered("host")).toEqual([{ network: "alpha", grant: grantOf(3), pending: true }]);
+      const withdrawn = yield* w.set("host", "alpha", undefined);
+      expect(withdrawn).toEqual({ _tag: "Applied", had: true });
+      expect([w.shown("host"), w.pendingCount("host"), w.offered("host")]).toEqual([[], 0, []]);
+    })));
+});
+
+describe("whether two grants are the same", () => {
+  it("compares every field: the wake modes, when it ends and the sleep time too", () => {
+    const base = grantOf(2);
+    expect(HostIndex.sameGrant(base, { ...base })).toBe(true);
+    expect(HostIndex.sameGrant(base, undefined)).toBe(false);
+    expect(HostIndex.sameGrant(undefined, undefined)).toBe(true);
+    expect(HostIndex.sameGrant({ ...base, wake: ["onRoute", "manual"] }, { ...base, wake: ["manual", "onRoute"] })).toBe(true);
+    expect(HostIndex.sameGrant({ ...base, wake: ["onRoute"] }, { ...base, wake: ["onRoute", "always"] })).toBe(false);
+    expect(HostIndex.sameGrant({ ...base, wake: ["onRoute"] }, base)).toBe(false);
+    expect(HostIndex.sameGrant({ ...base, until: 1 }, { ...base, until: 2 })).toBe(false);
+    expect(HostIndex.sameGrant({ ...base, sleepAfterSeconds: 60 }, base)).toBe(false);
+  });
 });

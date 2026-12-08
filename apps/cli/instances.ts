@@ -4,13 +4,15 @@
  * Minekube API through the same `Instances` service bundles use (`@minekube/network/InstancesClient`); its flags and
  * their checks come from the API's own schemas.
  */
-import { Change, Desired, EnsureRequest, Grant, GrantedHost, GrantedNetworks, instanceCeiling, InstanceList as InstanceListSchema, type InstanceList, InstancePlatform, InstanceRecord, type Managed, Spec, Wake } from "@minekube/network/Instances";
+import { EnrollmentCode, HostRecord } from "@minekube/network/Hosts";
+import { Change, Desired, EnsureRequest, Grant, GrantedHost, GrantedNetworks, instanceCeiling, InstanceList as InstanceListSchema, type InstanceList, InstancePlatform, InstanceRecord, type Managed, Priority, Spec, Wake } from "@minekube/network/Instances";
 import { bearer, Instances, layer as instancesLayer } from "@minekube/network/InstancesClient";
-import { Array, Console, Effect, Layer, Option, Order, Record, Result, Schema, SchemaIssue, Stream, String } from "effect";
+import { Array, Console, DateTime, Effect, Layer, Option, Order, Record, Result, Schema, SchemaIssue, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { unreachable } from "./apis.ts";
-import { apiFlag, asOwner, labelsOf, managerClient, managerToken, networkFlag, refused, selectorOf, whichToken } from "./minekube-api.ts";
+import { apiFlag, asOwner, labelsOf, localTime, managerClient, managerToken, networkFlag, refused, selectorOf, whichToken } from "./minekube-api.ts";
 import { docsUrl } from "./help.ts";
+import { writeSecret } from "./operator.ts";
 import { jsonFlag, printJson } from "./output.ts";
 
 /** None of a flag one may repeat: one given no times is no required flag. */
@@ -33,9 +35,9 @@ const told = (error: { readonly _tag: string; readonly message: string } & ({ re
     case "Occupied":
       return InstanceRefused.make({ message: `${reason}: --force does it anyway, and its players are disconnected` });
     case "NoHost":
-      // An API without a default host, such as one of your own: a host has to be granted to the network first.
+      // No host both agree on: the reason says which half is missing (the host's offer, or the network's `uses`).
       return InstanceRefused.make({
-        message: `No host serves ${"network" in error && typeof error.network === "string" ? error.network : "this network"}, so its instances cannot start. See ${docsUrl(["hosts"])}`,
+        message: `No host serves ${"network" in error && typeof error.network === "string" ? error.network : "this network"}, so its instances cannot start: ${reason}. See ${docsUrl(["hosts"])}`,
       });
     case "ApiError":
       // No answer at all, or a token the API does not take: say where mk took it from.
@@ -151,6 +153,8 @@ const specOf = (flags: SpecFlags) =>
     };
   });
 
+const priorityFlag = Flag.Int("priority").pipe(Flag.optional, Flag.withDescription(about(Priority)));
+
 const labelsFlag = Flag.String("labels").pipe(
   Flag.optional,
   Flag.withDescription(`${about(EnsureRequest.fields.labels)} As key=value pairs: game=bedwars,mode=solo.`),
@@ -159,7 +163,7 @@ const labelsFlag = Flag.String("labels").pipe(
 /** A managed instance in one line: name, phase (and why), desired state, platform, memory. */
 const line = (record: Managed) => {
   const state = record.reason === undefined ? record.phase : `${record.phase}:${record.reason}`;
-  return `${record.name}  ${state}  generation ${record.generation}, ${record.desired === "Running" ? "running" : "stopped"}${record.wake === "manual" ? ", wakes only by mk instances start" : record.wake === "always" ? ", runs always" : ""}`;
+  return `${record.name}  ${state}  generation ${record.generation}, ${record.desired === "Running" ? "running" : "stopped"}${record.priority === 0 ? "" : `, priority ${record.priority}`}${record.wake === "manual" ? ", wakes only by mk instances start" : record.wake === "always" ? ", runs always" : ""}`;
 };
 
 const sortedLabels = (labels: Record.ReadonlyRecord<string, string>) =>
@@ -267,8 +271,9 @@ const ensureInstance = Command.make("ensure", {
   labels: labelsFlag,
   initially: Flag.Literals("initially", Desired.literals).pipe(Flag.optional, Flag.withDescription(about(EnsureRequest.fields.initially))),
   wake: Flag.Literals("wake", Wake.literals).pipe(Flag.optional, Flag.withDescription(about(EnsureRequest.fields.wake))),
+  priority: priorityFlag,
   api: apiFlag,
-}, ({ name, network, labels, initially, wake, api, ...flags }) =>
+}, ({ name, network, labels, initially, wake, priority, api, ...flags }) =>
   Effect.gen(function* () {
     const spec = yield* specOf(flags);
     const given = yield* labelsOf(labels);
@@ -277,6 +282,7 @@ const ensureInstance = Command.make("ensure", {
       ...given,
       ...(Option.isSome(initially) ? { initially: initially.value } : {}),
       ...(Option.isSome(wake) ? { wake: wake.value } : {}),
+      ...(Option.isSome(priority) ? { priority: priority.value } : {}),
     });
     const record = yield* withInstances(api, network, using((instances) => instances.ensure(name, request)));
     yield* Console.log(line(record));
@@ -285,7 +291,8 @@ const ensureInstance = Command.make("ensure", {
   Command.withShortDescription("Create a managed instance, or check its spec"),
   Command.withDescription(
     "Create a managed instance with this spec, or show it if it has this spec already. Another spec is refused (Conflict): mk instances replace changes it.\n\n" +
-      "Its host starts it, unless --initially Stopped, and a player's login wakes a stopped one. Labels, --initially and --wake count only when it is created.",
+      "Its host starts it, unless --initially Stopped, and a player's login wakes a stopped one. Labels, --initially, --wake and --priority count only when it is created. " +
+      "Where the host's grant has room for fewer than the network asks to run, the instances with the highest priority run first (mk instances get shows OverQuota on the others).",
   ),
 );
 
@@ -303,14 +310,15 @@ const replaceInstance = Command.make("replace", {
   network: networkFlag,
   ...specFlags,
   labels: labelsFlag,
+  priority: priorityFlag,
   force: forceFlag,
   ifRevision: ifRevisionFlag,
   api: apiFlag,
-}, ({ name, network, labels, force, ifRevision, api, ...flags }) =>
+}, ({ name, network, labels, priority, force, ifRevision, api, ...flags }) =>
   Effect.gen(function* () {
     const spec = yield* specOf(flags);
     const given = yield* labelsOf(labels);
-    const change = yield* checked(Change, { spec, ...given, ...conditions(force, ifRevision) });
+    const change = yield* checked(Change, { spec, ...given, ...(Option.isSome(priority) ? { priority: priority.value } : {}), ...conditions(force, ifRevision) });
     const record = yield* withInstances(api, network, using((instances) => instances.set(name, change)));
     yield* Console.log(line(record));
   })
@@ -319,6 +327,25 @@ const replaceInstance = Command.make("replace", {
   Command.withDescription(
     "Give a managed instance a new spec, and new labels with --labels: a new generation, which its host starts in place of the old one; its volumes stay. " +
       "Refused while players are on it (Occupied), unless --force.",
+  ),
+);
+
+const prioritize = Command.make("priority", {
+  name: nameArgument,
+  priority: Argument.Int("priority").pipe(Argument.withDescription(about(Priority))),
+  network: networkFlag,
+  api: apiFlag,
+}, ({ name, priority, network, api }) =>
+  Effect.gen(function* () {
+    const change = yield* checked(Change, { priority });
+    const record = yield* withInstances(api, network, using((instances) => instances.set(name, change)));
+    yield* Console.log(line(record));
+  })
+).pipe(
+  Command.withShortDescription("Set which instances run first when room is short"),
+  Command.withDescription(
+    "Set a managed instance's priority, a number: when the grants of its host have room for fewer instances than the network asks to run, " +
+      "the highest priorities run first (then the oldest), and the rest wait with OverQuota until there is room. Default 0.",
   ),
 );
 
@@ -417,28 +444,40 @@ export const instancesCommand = Command.make("instances").pipe(
       "Stop a managed instance; its volumes, key and membership stay, and a player's login wakes it (unless it wakes manually). Refused while players are on it (Occupied), unless --force.",
     ),
     replaceInstance,
+    prioritize,
     deleteInstance,
     watchInstance,
   ]),
 );
 
-const hostArgument = Argument.String("host").pipe(Argument.withDescription("The host's id, the subject of its token: host for the local API's own host, system:serviceaccount:<namespace>:<name> for a host in Kubernetes."));
+const hostArgument = Argument.String("host").pipe(Argument.withDescription("The host's id (mk hosts create): host for the local API's own host, else one its owner picked."));
 
 /** `mk hosts list` names neither a network nor a host, or both. */
 class WhichHosts extends Schema.TaggedError<WhichHosts, { readonly brand: unique symbol }>()("WhichHosts", { message: Schema.String }) {}
 
 /** A grant's limits in words. */
 const limits = (grant: Grant) =>
-  `at most ${grant.maxInstances ?? instanceCeiling} instances, ${grant.maxRunning} running at once, ${grant.maxMemoryMiB} MiB of memory, ${grant.maxVolumeMiB} MiB of volumes, ${grant.egress ?? "limited"} egress${grant.sleepAfterSeconds === undefined ? "" : `, servers stop after ${grant.sleepAfterSeconds} s with no player`}${grant.wake === undefined ? "" : `, instances wake ${Array.join(grant.wake, " or ")}`}`;
+  `${grant.until === undefined ? "" : `until ${localTime(grant.until)}, `}at most ${grant.maxInstances ?? instanceCeiling} instances, ${grant.maxRunning} running at once, ${grant.maxMemoryMiB} MiB of memory, ${grant.maxVolumeMiB} MiB of volumes, ${grant.egress ?? "limited"} egress${grant.sleepAfterSeconds === undefined ? "" : `, servers stop after ${grant.sleepAfterSeconds} s with no player`}${grant.wake === undefined ? "" : `, instances wake ${Array.join(grant.wake, " or ")}`}`;
+
+/** A host as `mk hosts` shows it: who owns it and whether it can connect. */
+const hostLine = (record: HostRecord) =>
+  `${record.host}  ${record.owner ?? "no owner (the API's admins manage it)"}  ${record.key === undefined ? (record.enrollmentExpiresAt === undefined ? "no key: mk hosts enroll " + record.host : `enrolls with its code until ${localTime(record.enrollmentExpiresAt)}`) : `key enrolled ${localTime(record.key.enrolledAt)}`}`;
 
 const listHosts = Command.make("list", {
-  network: networkFlag.pipe(Flag.optional),
-  host: Flag.String("host").pipe(Flag.optional, Flag.withDescription("Instead of --network: the host's id, to list the networks that grant it, as the host itself learns them.")),
+  network: networkFlag.pipe(Flag.optional, Flag.withDescription("Instead of your hosts: the hosts this network uses or was offered, whether each is connected, and their limits.")),
+  host: Flag.String("host").pipe(Flag.optional, Flag.withDescription("Instead of your hosts: the networks that offer this host a grant, as the host itself learns them (the ones that use it), and the ones still pending.")),
   json: jsonFlag,
   api: apiFlag,
 }, ({ network, host, json, api }) =>
   Effect.gen(function* () {
     const client = yield* managerClient(api);
+    if (Option.isNone(host) && Option.isNone(network)) {
+      const owned = yield* refused(client.hosts.list());
+      if (json) return yield* printJson(Schema.Array(HostRecord))(owned);
+      if (owned.length === 0) return yield* Console.log("You own no host: mk hosts create <host> makes one");
+      for (const record of owned) yield* Console.log(hostLine(record));
+      return;
+    }
     if (Option.isSome(host) && Option.isNone(network)) {
       const granted = yield* refused(client.grant.granted({ params: { host: host.value } }));
       if (json) return yield* printJson(GrantedNetworks)(granted);
@@ -447,19 +486,106 @@ const listHosts = Command.make("list", {
         yield* Console.log(`${host.value} takes grants of ${capacity.maxRunning} running at once, ${capacity.maxMemoryMiB} MiB of memory and ${capacity.maxVolumeMiB} MiB of volumes in all${capacity.freeVolumeMiB === undefined ? "" : `, and free grants of ${capacity.freeVolumeMiB} MiB of volumes besides`}`);
       }
       if (granted.networks.length === 0) return yield* Console.log(`No network grants ${host.value}: mk hosts grant --network <network> ${host.value} ... grants one`);
-      for (const { network, grant, free } of granted.networks) yield* Console.log(`${network}  ${free === true ? "free  " : ""}${limits(grant)}`);
+      for (const { network, grant, free, pending } of granted.networks) yield* Console.log(`${network}  ${free === true ? "free  " : ""}${pending === true ? `pending: the network does not use ${host.value} yet  ` : ""}${limits(grant)}`);
       return;
     }
-    if (Option.isNone(network) || Option.isSome(host)) return yield* WhichHosts.make({ message: "Name either --network, for the hosts a network granted, or --host, for the networks that grant a host" });
+    if (Option.isNone(network) || Option.isSome(host)) return yield* WhichHosts.make({ message: "Name either --network, for the hosts a network uses, or --host, for the networks that grant a host, or neither, for your hosts" });
     const hosts = yield* refused(client.instances.hosts({ params: { network: network.value } }));
     if (json) return yield* printJson(Schema.Array(GrantedHost))(hosts);
-    if (hosts.length === 0) return yield* Console.log(`No host runs ${network.value}'s instances: mk hosts grant --network ${network.value} <host> ... grants one`);
-    for (const { host, grant, connected } of hosts) yield* Console.log(`${host}  ${connected ? "connected" : "not connected"}  ${limits(grant)}`);
+    if (hosts.length === 0) return yield* Console.log(`${network.value} uses no host: mk access add uses host:<host> --network ${network.value}, and the host's owner grants it (mk hosts grant)`);
+    for (const { host, grant, uses, connected } of hosts) {
+      const state = [connected ? "connected" : "not connected", uses ? "used" : "not used: mk access add uses host:" + host + " --network " + network.value, grant === undefined ? "no grant yet: its owner runs mk hosts grant" : limits(grant)];
+      yield* Console.log(`${host}  ${Array.join(state, "  ")}`);
+    }
   })
 ).pipe(
   Command.withAlias("ls"),
-  Command.withShortDescription("List a network's hosts or a host's networks"),
-  Command.withDescription("List the hosts a network granted (--network), whether each is connected, and their limits; or the networks that grant a host (--host), with their limits. The network's owner reads its hosts; --host is for admins."),
+  Command.withShortDescription("List your hosts, a network's hosts or a host's networks"),
+  Command.withDescription(
+    "Without flags, the hosts you own, with their key. With --network, the hosts a network uses or was offered, whether each is connected, and their limits (the network's owner reads them). " +
+      "With --host, the networks that offer a host a grant (the host's owner or an admin reads them).",
+  ),
+);
+
+const createHost = Command.make("create", {
+  host: hostArgument,
+  owner: Flag.String("owner").pipe(Flag.optional, Flag.withMetavar("account:<uuid>"), Flag.withDescription("Admins of the API only: the account that owns the host. An admin without --owner makes a host nobody owns, which the API's admins manage.")),
+  json: jsonFlag,
+  api: apiFlag,
+}, ({ host, owner, json, api }) =>
+  Effect.gen(function* () {
+    const client = yield* managerClient(api);
+    const record = yield* refused(client.hosts.put({ params: { host }, payload: Option.isSome(owner) ? { owner: owner.value } : {} }));
+    if (json) return yield* printJson(HostRecord)(record);
+    yield* Console.log(`${hostLine(record)}`);
+    if (record.key === undefined) yield* Console.log(`Next: mk hosts enroll ${host} asks for a code the host enrolls its own key with`);
+  })
+).pipe(
+  Command.withShortDescription("Make a host your account owns"),
+  Command.withDescription(
+    "Make a host: an id the account owns, whose own key (made on the host, never sent anywhere) shows who it is. Networks that use it (mk access add uses host:<id>) and that you grant (mk hosts grant) run their instances on it. Making a host you own again changes nothing.\n\n" +
+      "A host belongs to an account: mk login first. At the local API, mk is an admin and makes the host without an owner.",
+  ),
+);
+
+const getHost = Command.make("get", { host: hostArgument, json: jsonFlag, api: apiFlag }, ({ host, json, api }) =>
+  Effect.gen(function* () {
+    const client = yield* managerClient(api);
+    const record = yield* refused(client.hosts.get({ params: { host } }));
+    if (json) return yield* printJson(HostRecord)(record);
+    yield* Console.log(hostLine(record));
+  })
+).pipe(
+  Command.withShortDescription("Show a host"),
+  Command.withDescription("Show a host: its owner and whether its key is enrolled. The host's owner or an admin of the API reads it."),
+);
+
+const enrollHost = Command.make("enroll", {
+  host: hostArgument,
+  file: Flag.String("file").pipe(Flag.optional, Flag.withMetavar("file"), Flag.withDescription("Write the code to this file (mode 600), the way the host reads it (--enroll-file), instead of printing it.")),
+  json: jsonFlag,
+  api: apiFlag,
+}, ({ host, file, json, api }) =>
+  Effect.gen(function* () {
+    const client = yield* managerClient(api);
+    const issued = yield* refused(client.hosts.enrollment({ params: { host } }));
+    if (Option.isSome(file)) {
+      yield* writeSecret(file.value, `${issued.code}\n`);
+      return yield* Console.log(`The code is in ${file.value}: it works once, until ${localTime(issued.expiresAt)}. Start the host with --enroll-file ${file.value}`);
+    }
+    if (json) return yield* printJson(EnrollmentCode)(issued);
+    yield* Console.log(issued.code);
+    yield* Console.error(`The code works once, until ${localTime(issued.expiresAt)}; a new one takes its place. The host enrolls with it (mk daemon --host --host-id ${host} --enroll-file <file>, or its Secret in Kubernetes).`);
+  })
+).pipe(
+  Command.withShortDescription("Ask for a code a host enrolls its key with"),
+  Command.withDescription(
+    "Ask for an enrollment code for a host: a secret that works once, for 15 minutes. The host makes its own key, shows the code with the key's public half and proof it holds the private one, and the API takes the key as the host's. " +
+      "Enrolling again replaces the key: the old one stops working at once.",
+  ),
+);
+
+const revokeHostKey = Command.make("revoke-key", { host: hostArgument, api: apiFlag }, ({ host, api }) =>
+  Effect.gen(function* () {
+    const client = yield* managerClient(api);
+    yield* refused(client.hosts.revokeKey({ params: { host } }));
+    yield* Console.log(`${host}'s key and any code are revoked, and its sockets close; it enrolls again with a new code (mk hosts enroll ${host})`);
+  })
+).pipe(
+  Command.withShortDescription("Revoke a host's key"),
+  Command.withDescription("Revoke a host's key at once, for a key that leaked: every token of it stops working and its sockets close. Its grants stay."),
+);
+
+const deleteHost = Command.make("delete", { host: hostArgument, api: apiFlag }, ({ host, api }) =>
+  Effect.gen(function* () {
+    const client = yield* managerClient(api);
+    yield* refused(client.hosts.delete({ params: { host } }));
+    yield* Console.log(`${host} is deleted: its key, its code and every network's grant of it are gone, and the id is free`);
+  })
+).pipe(
+  Command.withAlias("rm"),
+  Command.withShortDescription("Delete a host"),
+  Command.withDescription("Delete a host: its key and codes are revoked, every network's grant of it is taken away (their instances on it stop) and the id is free. Volumes and configuration on the host are never deleted."),
 );
 
 const grantHost = Command.make("grant", {
@@ -484,8 +610,13 @@ const grantHost = Command.make("grant", {
     Flag.optional,
     Flag.withDescription("Where the network's servers may connect: limited to the web's ports at a modest bandwidth, with less CPU per server, as for anyone's code; open for a network you trust. The host says what each means. Default: as the host's grant there has it, limited for a new one."),
   ),
+  until: Flag.String("until").pipe(
+    Flag.optional,
+    Flag.withMetavar("time"),
+    Flag.withDescription("The grant ends at this time (such as 2026-12-31T23:59:00Z): afterwards the network's instances on the host stop and say GrantExpired. Default: as the host's grant there has it, never for a new one."),
+  ),
   api: apiFlag,
-}, ({ host, network, maxRunning, maxMemoryMiB, maxVolumeMiB, maxInstances, sleepAfterSeconds, wake, egress, api }) =>
+}, ({ host, network, maxRunning, maxMemoryMiB, maxVolumeMiB, maxInstances, sleepAfterSeconds, wake, egress, until, api }) =>
   Effect.gen(function* () {
     const client = yield* managerClient(api);
     // A change of the limits keeps the egress, sleep and wake modes the grant has, unless --egress, --sleep-after-seconds or --wake names them.
@@ -494,6 +625,8 @@ const grantHost = Command.make("grant", {
     const egressKept = Option.isSome(egress) ? egress.value : before?.egress;
     const sleepKept = Option.isSome(sleepAfterSeconds) ? sleepAfterSeconds.value : before?.sleepAfterSeconds;
     const wakeKept = wake.length > 0 ? Array.dedupe(wake) : before?.wake;
+    const untilKept = Option.isSome(until) ? Option.getOrUndefined(Option.map(DateTime.make(until.value), DateTime.toEpochMillis)) : before?.until;
+    if (Option.isSome(until) && untilKept === undefined) return yield* WhichHosts.make({ message: `${until.value} is no time: write it as 2026-12-31T23:59:00Z` });
     const grant = yield* checked(Grant, {
       maxRunning,
       maxMemoryMiB,
@@ -502,15 +635,18 @@ const grantHost = Command.make("grant", {
       ...(egressKept === "open" ? { egress: egressKept } : {}),
       ...(sleepKept === undefined || sleepKept === 0 ? {} : { sleepAfterSeconds: sleepKept }),
       ...(wakeKept === undefined ? {} : { wake: wakeKept }),
+      ...(untilKept === undefined ? {} : { until: untilKept }),
     });
-    yield* refused(client.grant.grant({ params: { network, host }, payload: grant }));
-    yield* Console.log(`${host} runs ${network}'s managed instances: ${limits(grant)}`);
+    const written = yield* refused(client.grant.grant({ params: { network, host }, payload: grant }));
+    yield* Console.log(`${host} offers ${network} to run its managed instances: ${limits(grant)}`);
+    if (!written.applied) yield* Console.log(`It takes effect once ${network} uses the host: mk access add uses host:${host} --network ${network}`);
   })
 ).pipe(
   Command.withShortDescription("Let a host run a network's instances"),
   Command.withDescription(
-    "Let a host run a network's managed instances, within limits; a grant there was is replaced.\n\n" +
-      "Admins only for now: MINEKUBE_API_TOKEN, a token of the API's issuer. At the local API, mk is the admin.",
+    "The host's half of hosting a network: offer it to run a network's managed instances, within limits; a grant there was is replaced. " +
+      "The network's half is the role uses, which its owner gives (mk access add uses host:<host> --network <network>): instances run where both are written, and until the grant ends (--until).\n\n" +
+      "The host's owner or an admin of the API grants. At the local API, mk is the admin.",
   ),
 );
 
@@ -522,11 +658,14 @@ const revokeHost = Command.make("revoke", { host: hostArgument, network: network
   })
 ).pipe(
   Command.withShortDescription("Take a network's grant from a host"),
-  Command.withDescription("Take a network's grant from a host. Admins only for now."),
+  Command.withDescription("Take a network's grant from a host: its instances there stop. The host's owner or an admin of the API revokes it; the network's owner takes the role uses back instead (mk access remove uses host:<host>)."),
 );
 
 export const hostsCommand = Command.make("hosts").pipe(
-  Command.withShortDescription("Choose which hosts run a network's instances"),
-  Command.withDescription("Which hosts run a network's managed instances, and within which limits. Without a host, a network's ensure is refused (NoHost)."),
-  Command.withSubcommands([listHosts, grantHost, revokeHost]),
+  Command.withShortDescription("Make hosts and choose which run a network's instances"),
+  Command.withDescription(
+    "Hosts run a network's managed instances. A host belongs to an account and has a key of its own; it runs a network where both agree: the host's owner grants the network limits (grant), and the network's owner says it uses the host (mk access add uses host:<host>). " +
+      "Without a host both agree on, a network's ensure is refused (NoHost).",
+  ),
+  Command.withSubcommands([listHosts, createHost, getHost, enrollHost, grantHost, revokeHost, revokeHostKey, deleteHost]),
 );

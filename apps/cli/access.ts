@@ -26,13 +26,13 @@ const scopeFlag = networkFlag.pipe(
 const roleArgument = Argument.String("role").pipe(
   Argument.withDescription(
     "owner (everything, and who may name owners), admin (access, OIDC rules, invites; an owner is one), deployer (publish and deploy, routes; an admin is one), " +
-      "allocator (ensure, set and delete managed instances; an admin is one), join (who may bring a server in), or for the API admin and login_server.",
+      "allocator (ensure, set and delete managed instances; an admin is one), join (who may bring a server in), uses (a host the network runs its instances on, given to host:<host>), or for the API admin and login_server.",
   ),
 );
 
 const subjectsArgument = Argument.String("subject").pipe(
   Argument.variadic({ min: 1 }),
-  Argument.withDescription("account:<Minecraft name or id>, oidc:<rule id> (a rule of mk oidc) or servers:<network> (that network's servers)."),
+  Argument.withDescription("account:<Minecraft name or id>, oidc:<rule id> (a rule of mk oidc), servers:<network> (that network's servers) or host:<host> (a host a network uses)."),
 );
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
@@ -47,7 +47,7 @@ const roleOf = (role: string) =>
 const subjectOf = (api: string, text: string) =>
   Effect.gen(function* () {
     const colon = String.indexOf(":")(text);
-    if (Option.isNone(colon)) return yield* InvalidAccess.make({ reason: `${text} is no subject: account:<name or id>, oidc:<rule id> or servers:<network>` });
+    if (Option.isNone(colon)) return yield* InvalidAccess.make({ reason: `${text} is no subject: account:<name or id>, oidc:<rule id>, servers:<network> or host:<host>` });
     const kind = String.slice(0, colon.value)(text);
     const rest = String.slice(colon.value + 1)(text);
     if (kind === "account" && !uuid.test(rest)) {

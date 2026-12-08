@@ -160,7 +160,7 @@ This page is the list we check the design against. Each story says who wants wha
 79. **Allow only what I want.** A host's contract is its policy: only Paper, limited egress, no plugins, at most 2 GiB. A server past it does not compile or fails the plan, and the API and the host check again. *Spike* for the types and the schema. {/* OUTDATED: a host's policy is its Capabilities, not a contract type */}
 80. **"A container, it is yours."** A host whose contract takes any image and any plugin. *Design.* {/* OUTDATED: a host's policy is its Capabilities, not a contract type */}
 81. **A panel as a host.** A Pterodactyl or Pelican adapter on `@minekube/host`. *Design.*
-82. **Grant networks without Minekube's admin.** The host is an account of its own and answers a network's request with its grant. *Needs API* (hosts as identities, in-band enrollment).
+82. **Grant networks without Minekube's admin.** The host is owned by an account, with a key of its own, and its owner grants a network (`Minekube.Host`, `Minekube.Grant`); the network says it uses the host (`Minekube.Access`, role `uses`). Instances run where both are written, and the API says why one waits (`OverQuota`, `NoGrant`, `GrantExpired`). *Built.*
 83. **Cap a customer.** `Minekube.Host.Grant` with limits. *Spike*, admin-only today.
 84. **A cluster to test on.** `Akua.Cluster` gives the cluster a `KubernetesHost` runs on. *Design*, in Akua's own provider.
 85. **A contract checked twice.** A field the host does not allow fails the customer's compile; the host checks again at apply. *Spike* for the compile and the plan. {/* OUTDATED: no contract checked twice; the API checks the spec against the host's Capabilities */}

@@ -32,6 +32,17 @@ export const isNetworkIssuer = (issuer: string) => {
 
 export const NetworkName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u)).annotate({ identifier: "NetworkName" });
 
+/**
+ * A host's id (`docs/cloud-games.md`, "Hosts gehören Konten"): lowercase letters, digits and `-`, `.`, `_`, `:` inside,
+ * at most 128 characters, so it reads the same in a path, a flag and a tuple (`host:<id>`). `self` is no id: it names
+ * the calling host in a path (`/v1/hosts/self`).
+ */
+export const HostId = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9]([-a-z0-9._:]{0,126}[a-z0-9])?$/u),
+  Schema.makeFilter((id: string) => id !== "self", { description: "not self" }),
+).annotate({ identifier: "HostId" });
+export type HostId = typeof HostId.Type;
+
 /** The prefix of the labels the registry gives (`minekube.com/platform`, `/version`, `/region`, `/instance`). */
 export const systemLabelPrefix = "minekube.com/";
 /** The one system label anyone may set: players may join an instance with it directly. */
@@ -158,13 +169,13 @@ const tokenRule = {
 };
 
 /**
- * What the API's deployment wires in (`MINEKUBE_OPERATORS`): who may run its relays (`relay`), run managed instances
- * for the networks that grant it (`host`, its id the token's subject) and, until the first admin has made others, manage
- * everything (`admin`): tokens of an issuer. A deployed API gets them from its stage, e.g. the service accounts of the
+ * What the API's deployment wires in (`MINEKUBE_OPERATORS`): who may run its relays (`relay`) and, until the first
+ * admin has made others, manage everything (`admin`): tokens of an issuer. A host that runs managed instances is none:
+ * it is owned by an account and shows tokens its own key signed (`Hosts.ts`). A deployed API gets them from its stage, e.g. the service accounts of the
  * cluster its relay runs in; locally `mk` is the issuer. No static token is ever one of them. Who may vouch for a
  * Minecraft player (`api#login_server`) and every other right is a role (`Access.ts`), never an operator.
  */
-export const Operator = Schema.Struct({ role: Schema.Literals(["relay", "admin", "host"]), ...tokenRule }).annotate({ identifier: "Operator" });
+export const Operator = Schema.Struct({ role: Schema.Literals(["relay", "admin"]), ...tokenRule }).annotate({ identifier: "Operator" });
 export type Operator = typeof Operator.Type;
 
 /** `MINEKUBE_OPERATORS`, the API's operators as JSON. */

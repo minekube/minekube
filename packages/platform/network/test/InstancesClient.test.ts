@@ -17,6 +17,7 @@ const managed = (resourceVersion: number, phase: Phase, extra: Partial<Managed> 
   labels: {},
   desired: "Running",
   wake: "onRoute",
+  priority: 0,
   phase,
   ...extra,
 });

@@ -142,9 +142,15 @@ describe("records", () => {
       labels: { game: "bedwars" },
       desired: "Running",
       wake: "onRoute",
+      priority: 3,
       phase: "Failed",
       reason: "NeverJoined",
       host: "system:serviceaccount:cloud-games-system:cloud-games-host",
+      conditions: [
+        { type: "OverQuota", reason: "The host's grants have room for 2 running instances; this one waits behind instances of higher priority" },
+        { type: "NoGrant", reason: "The network uses cloud-games, which offers it nothing yet" },
+        { type: "GrantExpired", reason: "The grant ended" },
+      ],
       member,
     };
     expect(roundTrip(InstanceRecord, managed)).toEqual(managed);
@@ -209,7 +215,7 @@ describe("the instances API", () => {
   const api = HttpApi.make("test").add(InstancesApi);
   const handlers = HttpApiBuilder.group(api, "instances", (handlers) =>
     handlers
-      .handle("hosts", () => Effect.succeed([{ host: "host", grant: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 5120 }, connected: true }]))
+      .handle("hosts", () => Effect.succeed([{ host: "host", grant: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 5120 }, uses: true, connected: true }]))
       .handle("ensure", ({ params }) =>
         params.ref === "full"
           ? Effect.fail(OverQuota.make({ reason: "full" }))

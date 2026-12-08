@@ -4,12 +4,13 @@
  * an OIDC rule, a code) and has none of that. Both are listed under the network. Here are the wire records of both,
  * the protocol between the API and the hosts that run managed instances, and the API's groups for them.
  */
-import { Array, ErrorReporter, Option, Record, Schema, String } from "effect";
+import { Array, ErrorReporter, Option, Order, Record, Schema, String } from "effect";
+import { dual } from "effect/Function";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import { Forbidden, NotFound, TooManyRequests } from "./Errors.ts";
 import * as LabelSelector from "./LabelSelector.ts";
 import { Labels } from "./LabelSelector.ts";
-import { AnyFailReason, BundleDigest, FailReason, GrantableLabels, Instance, InstanceId, NetworkName, Player, PlatformVersion, Removal } from "./Registry.ts";
+import { AnyFailReason, BundleDigest, FailReason, GrantableLabels, HostId, Instance, InstanceId, NetworkName, Player, PlatformVersion, Removal } from "./Registry.ts";
 
 /** A managed instance's name: a DNS label, at most 63 characters, so never a 64-hex `InstanceId`. */
 export const InstanceName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u)).annotate({ identifier: "InstanceName" });
@@ -36,9 +37,31 @@ export type Desired = typeof Desired.Type;
 export const Wake = Schema.Literals(["onRoute", "manual", "always"]).annotate({ identifier: "Wake" });
 export type Wake = typeof Wake.Type;
 
-/** What an instance's status says besides its phase: `WakeLimited`, when its grant allows it a weaker wake than it asks for. */
+/**
+ * An instance's priority: where the grants of its host allow fewer instances to run than the network asks, the highest
+ * priority runs first, and among equals the oldest; the rest wait (`OverQuota`). A whole number, 0 by default.
+ */
+export const Priority = Schema.Int.check(Schema.isBetween({ minimum: -1_000_000, maximum: 1_000_000 })).annotate({
+  identifier: "Priority",
+  description: "Which instances run first when the host's grants allow fewer than the network asks: higher first, ties to the older instance. Default 0.",
+});
+export type Priority = typeof Priority.Type;
+
+/**
+ * Why a running instance is held back: no grant of its host, or one the network does not use (`NoGrant`), a grant that
+ * ended (`GrantExpired`), or a grant with room for others first (`OverQuota`). It keeps its desired state, but runs
+ * as stopped until the grant allows it again (`docs/cloud-games.md`, "Freigaben und Limits").
+ */
+export const LimitReason = Schema.Literals(["OverQuota", "NoGrant", "GrantExpired"]).annotate({ identifier: "LimitReason" });
+export type LimitReason = typeof LimitReason.Type;
+
+/**
+ * What an instance's status says besides its phase, where what it runs with differs from what it asks for: `WakeLimited`
+ * (its grant allows it a weaker wake) and the reasons it is held back (`LimitReason`). The API computes them from the
+ * grant, so they go away by themselves when the grant allows what the instance asks for.
+ */
 export const StatusCondition = Schema.Struct({
-  type: Schema.Literals(["WakeLimited"]),
+  type: Schema.Literals(["WakeLimited", "OverQuota", "NoGrant", "GrantExpired"]),
   reason: Schema.String,
 }).annotate({ identifier: "StatusCondition" });
 export type StatusCondition = typeof StatusCondition.Type;
@@ -258,7 +281,15 @@ export const Managed = Schema.TaggedStruct("Managed", {
   desired: Desired,
   wake: Wake,
   phase: Phase,
-  /** What its status says besides the phase: where its grant allows it a weaker wake than it asks for (`WakeLimited`). None without. */
+  /**
+   * Which instances stay running when the grant shrinks: the higher `priority` keeps running, a tie goes to the older
+   * instance. The network sets it; 0 without.
+   */
+  priority: Schema.Int,
+  /**
+   * What its status says besides the phase: where what it runs with differs from what it asks for, as the grant allows
+   * a weaker wake (`WakeLimited`), or holds it back (`OverQuota`, `NoGrant`, `GrantExpired`). None without.
+   */
   conditions: Schema.optionalKey(Schema.Array(StatusCondition)),
   /** Why it failed: read leniently, as any text, so a reason newer than the client never breaks it. */
   reason: Schema.optionalKey(AnyFailReason),
@@ -303,6 +334,8 @@ export const EnsureRequest = Schema.Struct({
   initially: Schema.optionalKey(Desired.annotate({ description: "Running or Stopped when it is created. Default Running." })),
   /** Only when it creates. Default `onRoute`. */
   wake: Schema.optionalKey(Wake.annotate({ description: "onRoute: a player's login wakes it when stopped; manual: only a start does. Default onRoute." })),
+  /** Only when it creates; `set` changes it. */
+  priority: Schema.optionalKey(Priority),
 }).annotate({ identifier: "EnsureRequest" });
 export type EnsureRequest = typeof EnsureRequest.Type;
 
@@ -314,6 +347,7 @@ export const Change = Schema.Struct({
   /** A new spec is a new generation: the host replaces the instance; volumes stay. */
   spec: Schema.optionalKey(Spec),
   wake: Schema.optionalKey(Wake),
+  priority: Schema.optionalKey(Priority),
   /** Stop or replace even with players online. */
   force: Schema.optionalKey(Schema.Boolean.annotate({ description: "Stop or replace it even with players on; without it that is refused (Occupied)." })),
   /** Only if the instance is still at this `revision`, else `Conflict`: status that moves meanwhile does not matter. */
@@ -402,8 +436,27 @@ export const Grant = Schema.Struct({
    * says so as a `WakeLimited` condition; when the grant later allows it, it takes effect by itself.
    */
   wake: Schema.optionalKey(Schema.Array(Wake)),
+  /**
+   * Unix time in milliseconds when the grant ends: from then on the network's instances on the host stop, as with no
+   * grant, and run again when the owner writes the next one. None without it: it holds until revoked.
+   */
+  until: Schema.optionalKey(Schema.Int),
 }).annotate({ identifier: "Grant" });
 export type Grant = typeof Grant.Type;
+
+/** Whether two grants are the same, every field (the wake modes as a set, as their order says nothing). */
+export const sameGrant: {
+  (b: Grant): (a: Grant) => boolean;
+  (a: Grant, b: Grant): boolean;
+} = dual(2, (a: Grant, b: Grant): boolean => {
+  const wakes = (grant: Grant) => (grant.wake === undefined ? undefined : Array.join(Array.sort(Array.dedupe(grant.wake), Order.String), ","));
+  return a.maxRunning === b.maxRunning && a.maxMemoryMiB === b.maxMemoryMiB && a.maxVolumeMiB === b.maxVolumeMiB && a.maxInstances === b.maxInstances &&
+    a.egress === b.egress && a.sleepAfterSeconds === b.sleepAfterSeconds && a.until === b.until && wakes(a) === wakes(b);
+});
+
+/** Whether `grant` is in force at `now` (unix ms): it has no end, or the end is ahead. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- a predicate of a grant and a time; neither is the subject.
+export const inForce = (grant: Grant, now: number): boolean => grant.until === undefined || grant.until > now;
 
 /** The wake modes a grant allows without `Grant.wake`: an instance that runs always is the grant's to give. */
 export const defaultWakes: ReadonlyArray<Wake> = ["onRoute", "manual"];
@@ -430,14 +483,31 @@ export const conditionsOf = (wake: Wake, grant: Grant | undefined): ReadonlyArra
   return effective === wake ? [] : [{ type: "WakeLimited", reason: `The network's grant does not allow wake ${wake}: the instance wakes ${effective} until its host's grant allows it (mk hosts grant --wake ${wake})` }];
 };
 
-/** A host a network grants: its grant, what it said it serves once it did (its `Capabilities`), and whether a socket of it is open now. */
+/**
+ * A host a network deals with, by one half or both: its grant (what the host's owner offers the network; none while the
+ * network uses a host that offers nothing), whether the network uses it (`network#uses@host`, the network's half), what
+ * the host said it serves once it did (its `Capabilities`), and whether a socket of it is open now. Instances run
+ * only on a host where both halves are there and the grant is in force (`runsOn`).
+ */
 export const GrantedHost = Schema.Struct({
-  host: Schema.String,
-  grant: Grant,
+  host: HostId,
+  grant: Schema.optionalKey(Grant),
+  uses: Schema.Boolean,
   capabilities: Schema.optionalKey(Capabilities),
   connected: Schema.Boolean,
 }).annotate({ identifier: "GrantedHost" });
 export type GrantedHost = typeof GrantedHost.Type;
+
+/**
+ * The host a network runs new instances on, among `hosts` as the network lists them: the first by id that it uses and
+ * whose grant is in force at `now`. v0 has one host per network. The API picks with it, and a stack's plan asks it.
+ */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- picks among hosts at a time; neither is the subject.
+export const runsOn = (hosts: ReadonlyArray<GrantedHost>, now: number): Option.Option<GrantedHost & { readonly grant: Grant }> =>
+  Array.head(Array.sort(
+    Array.flatMap(hosts, (granted) => (granted.uses && granted.grant !== undefined && inForce(granted.grant, now) ? [{ ...granted, grant: granted.grant }] : [])),
+    Order.mapInput(Order.String, (granted: GrantedHost) => granted.host),
+  ));
 
 /**
  * Why a host that said what it serves (`capabilities`) does not serve `spec`: its platform version or its class; none
@@ -451,11 +521,16 @@ export const unsupportedBy = (spec: Spec, capabilities: Capabilities | undefined
   return undefined;
 };
 
-/** A network that grants a host, with what it grants; `free` when the API gave it on its own, a default host's free grant. */
+/**
+ * A network that grants a host, with what it grants; `free` when the API gave it on its own, a default host's free
+ * grant. `pending` for a grant the host's owner wrote that the network has not taken: it does not use the host yet
+ * (`mk access add uses host:<id>`), so nothing runs on it; the host itself never sees a pending grant.
+ */
 export const GrantedNetwork = Schema.Struct({
   network: NetworkName,
   grant: Grant,
   free: Schema.optionalKey(Schema.Boolean),
+  pending: Schema.optionalKey(Schema.Literal(true)),
 }).annotate({ identifier: "GrantedNetwork" });
 export type GrantedNetwork = typeof GrantedNetwork.Type;
 
@@ -602,10 +677,6 @@ export class InstancesApi extends HttpApiGroup.make("instances")
   })) {}
 
 /**
- * For hosts: an operator with the role `host` (401 otherwise), as the network grants it. Refusals are JSON with their
- * tag, as for `InstancesApi`.
- */
-/**
  * The network neither grants the host nor runs an instance on it (403): the host's instances of that network are
  * orphans, to delete. The host acts on this tag only, never on a bare 403, which a proxy in between may answer too.
  */
@@ -613,6 +684,10 @@ export class NotGranted extends Schema.TaggedError<NotGranted, { readonly brand:
   readonly [ErrorReporter.ignore] = true;
 }
 
+/**
+ * For hosts: a token the host's own key signed (`Hosts.ts`; 401 otherwise), as the network grants it. Refusals are JSON
+ * with their tag, as for `InstancesApi`.
+ */
 export class HostApi extends HttpApiGroup.make("host")
   /**
    * A token for `generation` of the instance, which its key shows to join (`connector.json` `join.token`, a file):
@@ -660,30 +735,43 @@ export class HostApi extends HttpApiGroup.make("host")
     error: TooManyRequests,
   })) {}
 
-/** Admins only in v0: which host serves which network, with limits, by network or by host. */
+/**
+ * What a host's owner wrote for a network: `applied` once the network took it, which it does only while it uses the
+ * host (`network#uses@host`); until then it is the host's offer, kept, and takes effect the moment the network says it
+ * uses the host.
+ */
+export const GrantWritten = Schema.Struct({ applied: Schema.Boolean }).annotate({ identifier: "GrantWritten" });
+export type GrantWritten = typeof GrantWritten.Type;
+
+/**
+ * A host's grants, written by the host's owner (or an API admin), as the host's half of hosting a network: the network's
+ * half is the role `uses` (`AccessApi`). Both are needed for an instance to run (`docs/cloud-games.md`).
+ */
 export class GrantApi extends HttpApiGroup.make("grant")
   /**
-   * 409 `Conflict` when the grants of the host would add up to more than the capacity it said (`Capacity`), or when a
-   * newer change of this grant came at the same time, which stands.
+   * 404 `NotFound` for a host nobody made, 403 `Forbidden` for a caller who is neither the host's owner nor an admin of
+   * the API, 409 `Conflict` when the grants of the host would add up to more than the capacity it said (`Capacity`), or
+   * when a newer change of this grant came at the same time, which stands.
    */
   .add(HttpApiEndpoint.put("grant", "/v1/networks/:network/hosts/:host", {
-    params: { network: NetworkName, host: Schema.String },
+    params: { network: NetworkName, host: HostId },
     payload: Grant,
-    success: HttpApiSchema.NoContent,
-    error: [Conflict, Forbidden],
+    success: GrantWritten,
+    error: [Conflict, NotFound, Forbidden],
   }))
   /**
-   * 204 only once the network took the grant away; 404 `NotFound` when it granted the host nothing, 409 `Conflict` when
-   * a newer change of this grant came at the same time, which stands.
+   * 204 only once the network took the grant away: a host can always revoke, whatever runs on it, which stops. 404
+   * `NotFound` when it granted the host nothing, 409 `Conflict` when a newer change of this grant came at the same
+   * time, which stands.
    */
   .add(HttpApiEndpoint.delete("revoke", "/v1/networks/:network/hosts/:host", {
-    params: { network: NetworkName, host: Schema.String },
+    params: { network: NetworkName, host: HostId },
     success: HttpApiSchema.NoContent,
     error: [Conflict, NotFound, Forbidden],
   }))
-  /** The networks that grant a host, with their grants, as the host itself reads them (`/v1/hosts/self/networks`). */
+  /** The networks that grant a host, with their grants, as the host itself reads them (`/v1/hosts/self/networks`), and those the network does not use yet (`pending`). */
   .add(HttpApiEndpoint.get("granted", "/v1/hosts/:host/networks", {
-    params: { host: Schema.String },
+    params: { host: HostId },
     success: GrantedNetworks,
-    error: Forbidden,
+    error: [NotFound, Forbidden],
   })) {}

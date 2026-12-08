@@ -134,7 +134,7 @@ describe("a network's roles as tuples", () => {
       // A member of a rule that is gone names none.
       expect(network.values.get("membership:m3")).toEqual({ id: "m3" });
       expect(network.values.get("membership:m4")).toEqual({ id: "m4" });
-      expect(network.values.get("storage")).toBe(3);
+      expect(network.values.get("storage")).toBe(4);
     })));
 
   it("gives the same after a stop, and nothing once marked", () =>
@@ -166,5 +166,33 @@ describe("the accounts' owns: index", () => {
       expect(accounts.values.get("name:alex")).toBe("acc1");
       yield* Migrate.accounts({ store: accounts.store, index });
       expect(moves).toHaveLength(1);
+    })));
+});
+
+describe("a network's hosts and priorities (storage version 4)", () => {
+  it("has the network use each host it granted, and gives each instance priority 0 and the creation time its start says, once", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const network = memory({
+        name: "alpha",
+        storage: 3,
+        "host:cloud-games": { grant: { maxRunning: 1, maxMemoryMiB: 1024, maxVolumeMiB: 0 } },
+        "host:system:serviceaccount:ns:host": { grant: { maxRunning: 1, maxMemoryMiB: 1024, maxVolumeMiB: 0 } },
+        "managed:lobby": { name: "lobby", generation: 2, since: 4_000, desired: "Running" },
+        "managed:gone": { name: "gone", gone: true, generation: 1, resourceVersion: 5 },
+      });
+      const { given, roles: collector } = roles();
+      yield* Migrate.network({ store: network.store, roles: collector });
+      expect(given).toEqual([
+        { role: "uses", subject: "host:cloud-games" },
+        { role: "uses", subject: "host:system:serviceaccount:ns:host" },
+      ]);
+      expect(network.values.get("managed:lobby")).toEqual({ name: "lobby", generation: 2, since: 4_000, desired: "Running", priority: 0, createdAt: 4_000 });
+      // A tombstone has none of it, and a rerun changes nothing.
+      expect(network.values.get("managed:gone")).toEqual({ name: "gone", gone: true, generation: 1, resourceVersion: 5 });
+      expect(network.values.get("storage")).toBe(4);
+      network.values.set("managed:lobby", { name: "lobby", generation: 2, since: 4_000, desired: "Running", priority: 7, createdAt: 1 });
+      yield* Migrate.network({ store: network.store, roles: collector });
+      expect(network.values.get("managed:lobby")).toEqual({ name: "lobby", generation: 2, since: 4_000, desired: "Running", priority: 7, createdAt: 1 });
+      expect(given).toHaveLength(2);
     })));
 });

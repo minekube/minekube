@@ -5,11 +5,11 @@
  * the membership of `Membership.ts`, not a second one: at most one key per name and generation, bound by
  * `Network.admit` in the transaction that admits it (`place`, `bind`).
  */
-import { defaultStartWithin, instanceCeiling, Spec as SpecSchema, unsupportedBy } from "@minekube/network/Instances";
-import type { Assigned, Capabilities, Change, Desired, EnsureRequest, FailReason, Grant, Managed, Observed, Phase, QuotaLimit, Spec, StatusCondition, Wake } from "@minekube/network/Instances";
+import { defaultStartWithin, inForce, instanceCeiling, Spec as SpecSchema, unsupportedBy } from "@minekube/network/Instances";
+import type { Assigned, Capabilities, Change, Desired, EnsureRequest, FailReason, Grant, LimitReason, Managed, Observed, Phase, QuotaLimit, Spec, StatusCondition, Wake } from "@minekube/network/Instances";
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import { instanceLabel, type Instance, platformLabel, type Unavailable, versionLabel } from "@minekube/network/Registry";
-import { Array, Effect, Option, Order, Predicate, Record, Schema } from "effect";
+import { Array, DateTime, Effect, Option, Order, Predicate, Record, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { dual } from "effect/Function";
 import type { Place } from "./Membership.ts";
@@ -89,8 +89,21 @@ export interface Slot {
   readonly revision: number;
   readonly spec: Spec;
   readonly labels: LabelSelector.Labels;
-  /** `Gone` once deleted, until its host saw it gone: then the slot becomes a `Tombstone`. */
+  /**
+   * What the host is told, the effective state: `Gone` once deleted, until its host saw it gone (then the slot becomes
+   * a `Tombstone`); `Stopped` while it is held back (`limited`), though its network asks `Running` (`asked`).
+   */
   readonly desired: Desired | "Gone";
+  /** Which instances keep running when the grant shrinks: the higher stays, ties go to the older (`createdAt`). */
+  readonly priority: number;
+  /** Unix ms: when the instance was created, which a new generation keeps. */
+  readonly createdAt: number;
+  /**
+   * Why the instance is held back although its network asks it to run: its host's grant has no room for it
+   * (`OverQuota`), the network has none (or does not use the host: `NoGrant`) or it ended (`GrantExpired`). Then its
+   * `desired` is `Stopped`; it runs again by itself when the grant allows it (`limits`). Never with `Stopped` asked.
+   */
+  readonly limited?: LimitReason;
   readonly wake: Wake;
   readonly host?: string;
   readonly member?: Bound;
@@ -161,12 +174,137 @@ export const hostSeen: {
 });
 
 /**
- * The host the network runs new instances on, among the hosts it granted (by id): the first by id. v0 has one host per
- * network, and quotas count across all of them.
+ * What the network asks of a slot: what its owner set, which `limited` overrides only for the host. A held-back slot
+ * asks to run.
  */
-export const hostingOf = (hosts: Iterable<readonly [string, HostRecord]>): Hosting | undefined => {
-  const first = Array.head(Array.sort(Array.fromIterable(hosts), Order.mapInput(Order.String, ([id]: readonly [string, HostRecord]) => id)));
-  return first._tag === "None" ? undefined : { host: first.value[0], grant: first.value[1].grant, capabilities: first.value[1].capabilities };
+export const asked = (slot: Slot): Desired | "Gone" => (slot.limited === undefined ? slot.desired : "Running");
+
+/** What the instance shows as desired: what its network asks, a deleted one stopped while it terminates (its phase says the rest). */
+const askedShown = (slot: Slot): Desired => (slot.desired === "Gone" ? "Stopped" : slot.limited === undefined ? slot.desired : "Running");
+
+/**
+ * The host the network runs new instances on, among the hosts it has a grant of and uses (`uses`, the host ids), whose
+ * grant is in force at `now`: the first by id. v0 has one host per network, and quotas count across all of them. Without
+ * one, `hosting` is `undefined` and `why` says why in words that say what to do.
+ */
+export const hostingFor: {
+  (uses: ReadonlySet<string>, now: number): (hosts: Iterable<readonly [string, HostRecord]>) => { readonly hosting: Hosting | undefined; readonly why: string };
+  (hosts: Iterable<readonly [string, HostRecord]>, uses: ReadonlySet<string>, now: number): { readonly hosting: Hosting | undefined; readonly why: string };
+} = dual(3, (hosts: Iterable<readonly [string, HostRecord]>, uses: ReadonlySet<string>, now: number): { readonly hosting: Hosting | undefined; readonly why: string } => {
+  const byId = Order.mapInput(Order.String, ([id]: readonly [string, HostRecord]) => id);
+  const granted = Array.sort(Array.fromIterable(hosts), byId);
+  const usable = Array.filter(granted, ([id, record]) => uses.has(id) && inForce(record.grant, now));
+  const first = Array.head(usable);
+  if (first._tag === "Some") {
+    return { hosting: { host: first.value[0], grant: first.value[1].grant, capabilities: first.value[1].capabilities }, why: "" };
+  }
+  const expired = Array.findFirst(granted, ([id, record]) => uses.has(id) && !inForce(record.grant, now));
+  if (expired._tag === "Some") {
+    const [id, record] = expired.value;
+    return { hosting: undefined, why: `The grant of ${id} ended at ${DateTime.formatIso(DateTime.makeUnsafe(record.grant.until ?? 0))}: its owner writes a new one (mk hosts grant)` };
+  }
+  if (uses.size > 0) {
+    const [id] = Array.sort(Array.fromIterable(uses), Order.String);
+    return { hosting: undefined, why: `${id} offers this network no grant yet: the host's owner writes one (mk hosts grant)` };
+  }
+  return { hosting: undefined, why: "No host runs instances for this network: say which one it uses (mk access add uses host:<id>), and its owner grants it; an account's first network gets the API's default host" };
+});
+
+/** Why the instance is held back, in words, as a condition says it. */
+export const limitCondition = (slot: Slot): StatusCondition | undefined => {
+  switch (slot.limited) {
+    case undefined:
+      return undefined;
+    case "OverQuota":
+      return { type: "OverQuota", reason: "The host's grant has no room for it next to instances of higher priority (or older ones of its priority): it runs again once there is" };
+    case "NoGrant":
+      return { type: "NoGrant", reason: "The host grants this network nothing, or the network does not use the host: it runs again once both do" };
+    case "GrantExpired":
+      return { type: "GrantExpired", reason: "The host's grant ended: it runs again once its owner writes a new one" };
+  }
+};
+
+/** The hosts as the plan reads them: their grants, and which the network uses. */
+export interface Limiting {
+  readonly hosts: ReadonlyMap<string, HostRecord>;
+  readonly uses: ReadonlySet<string>;
+  readonly now: number;
+}
+
+const byRank = Order.combine(
+  Order.combine(Order.mapInput(Order.flip(Order.Number), (slot: Slot) => slot.priority), Order.mapInput(Order.Number, (slot: Slot) => slot.createdAt)),
+  Order.mapInput(Order.String, (slot: Slot) => slot.name),
+);
+
+/**
+ * Which instances their hosts' grants hold back, by what each host's record is now: the effective state is the
+ * desired one within the grant. Per host, the instances their network asks to run (`asked`) rank by priority (higher
+ * first), then age (older first), then name, and the grant takes a strict prefix of them that fits its `maxRunning` and
+ * `maxMemoryMiB`; the rest are `OverQuota`. Without a record of the host, or one the network does not use, all are
+ * `NoGrant`; with an ended grant, `GrantExpired`. An instance not asked to run, or without a host, is never held back.
+ */
+export const limits: {
+  (limiting: Limiting): (slots: Iterable<Stored>) => ReadonlyMap<string, LimitReason>;
+  (slots: Iterable<Stored>, limiting: Limiting): ReadonlyMap<string, LimitReason>;
+} = dual(2, (slots: Iterable<Stored>, { hosts, uses, now }: Limiting): ReadonlyMap<string, LimitReason> => {
+  const running = Array.filter(Array.fromIterable(slots), (stored): stored is Slot => present(stored) && stored.host !== undefined && asked(stored) === "Running");
+  const held = new Map<string, LimitReason>();
+  const byHost = Array.groupBy(running, (slot) => slot.host ?? "");
+  for (const [host, group] of Record.toEntries(byHost)) {
+    const record = hosts.get(host);
+    if (record === undefined || !uses.has(host)) {
+      for (const slot of group) held.set(slot.name, "NoGrant");
+      continue;
+    }
+    if (!inForce(record.grant, now)) {
+      for (const slot of group) held.set(slot.name, "GrantExpired");
+      continue;
+    }
+    let count = 0;
+    let memory = 0;
+    let full = false;
+    for (const slot of Array.sort(group, byRank)) {
+      count += 1;
+      memory += slot.spec.resources.memoryMiB;
+      if (full || count > record.grant.maxRunning || memory > record.grant.maxMemoryMiB) {
+        full = true;
+        held.set(slot.name, "OverQuota");
+      }
+    }
+  }
+  return held;
+});
+
+/**
+ * The slots whose effective state `plan` (`limits`) changes, as they are to be stored: a slot it holds back becomes
+ * `Stopped` with its reason (a changed reason is stored as it is), one it no longer holds back runs again. Each starts
+ * its `since` over, as a restart does, and tells its host. `changed` lists only those.
+ */
+export const limited: {
+  (plan: ReadonlyMap<string, LimitReason>, at: At): (slots: Iterable<Stored>) => ReadonlyArray<Slot>;
+  (slots: Iterable<Stored>, plan: ReadonlyMap<string, LimitReason>, at: At): ReadonlyArray<Slot>;
+} = dual(3, (slots: Iterable<Stored>, plan: ReadonlyMap<string, LimitReason>, at: At): ReadonlyArray<Slot> => {
+  const changed: Array<Slot> = [];
+  for (const slot of slots) {
+    if (!present(slot)) continue;
+    const reason = plan.get(slot.name);
+    if (reason === slot.limited) continue;
+    if (reason === undefined) {
+      const { limited: _, ...rest } = slot;
+      changed.push({ ...withoutReady(rest), desired: "Running", resourceVersion: at.version, since: at.now });
+    } else if (slot.limited !== undefined) {
+      changed.push({ ...slot, limited: reason, resourceVersion: at.version });
+    } else {
+      changed.push({ ...withoutReady(slot), desired: "Stopped", limited: reason, resourceVersion: at.version, since: at.now });
+    }
+  }
+  return changed;
+});
+
+/** When the plan changes by time alone: the earliest end of a grant of a host the network uses, still ahead of `now`. */
+export const limitsAt = ({ hosts, uses, now }: Limiting): number | undefined => {
+  const ends = Array.flatMap(Array.fromIterable(hosts), ([host, record]) => (uses.has(host) && record.grant.until !== undefined && record.grant.until > now ? [record.grant.until] : []));
+  return Array.isReadonlyArrayNonEmpty(ends) ? Math.min(...ends) : undefined;
 };
 
 /** What the network's other instances take from its grant, and who uses its volumes. */
@@ -187,8 +325,10 @@ export interface At {
 
 /** What a change that may start an instance or add a volume is checked against: its host, and what the others take. */
 export interface Conditions extends At {
-  /** The host the network has for instances; `undefined` when it granted none. */
+  /** The host the network has for instances; `undefined` when it has none it uses with a grant in force. */
   readonly hosting: Hosting | undefined;
+  /** Why it has none, in words that say what to do (`hostingFor`). */
+  readonly why: string;
   /** What the network's other instances take (`usage`, without this one). */
   readonly usage: Usage;
 }
@@ -369,8 +509,8 @@ export type Ensured =
 /** The most managed instances `grant` lets a network have: its own limit, never past `instanceCeiling`. */
 export const maxInstances = (grant: Grant) => Math.min(grant.maxInstances ?? instanceCeiling, instanceCeiling);
 
-/** Why nothing starts: the network granted no host. */
-const noHost = () => refuse("NoHost", "No host runs instances for this network: an admin grants one, or the API's default host takes an account's first network");
+/** Why nothing starts: the network has no host it uses with a grant in force (`hostingFor`). */
+const noHost = (why: string) => refuse("NoHost", why);
 
 /**
  * Creates the instance `name`, or answers it if it has this spec. `initially`, `labels` and `wake` apply only when it
@@ -380,13 +520,13 @@ const noHost = () => refuse("NoHost", "No host runs instances for this network: 
 export const ensure: {
   (name: string, request: EnsureRequest, conditions: Conditions): (before: Stored | undefined) => Ensured;
   (before: Stored | undefined, name: string, request: EnsureRequest, conditions: Conditions): Ensured;
-} = dual(4, (before: Stored | undefined, name: string, request: EnsureRequest, { now, version, hosting, usage }: Conditions): Ensured => {
+} = dual(4, (before: Stored | undefined, name: string, request: EnsureRequest, { now, version, hosting, why, usage }: Conditions): Ensured => {
   if (live(before)) {
     if (before.desired === "Gone") return { ...refuse("Conflict", `The instance ${name} is being deleted`), current: before };
     if (sameSpec(before.spec, request.spec)) return { _tag: "Unchanged", slot: before };
     return { ...refuse("Conflict", `The instance ${name} has another spec; set a new one to replace it`), current: before };
   }
-  if (hosting === undefined) return noHost();
+  if (hosting === undefined) return noHost(why);
   const most = maxInstances(hosting.grant);
   if (usage.instances + 1 > most) {
     return refuse("OverQuota", `This network may have ${most} instances, running or not; delete one first`, { of: "maxInstances", most, would: usage.instances + 1 });
@@ -403,6 +543,8 @@ export const ensure: {
     spec: request.spec,
     labels: request.labels ?? {},
     desired: request.initially ?? "Running",
+    priority: request.priority ?? 0,
+    createdAt: now,
     wake: request.wake ?? "onRoute",
     host: hosting.host,
     since: now,
@@ -454,25 +596,31 @@ export type Updated =
 export const set: {
   (change: Change, member: Instance | undefined, conditions: Conditions): (stored: Stored | undefined) => Updated;
   (stored: Stored | undefined, change: Change, member: Instance | undefined, conditions: Conditions): Updated;
-} = dual(4, (stored: Stored | undefined, change: Change, member: Instance | undefined, { now, version, hosting, usage }: Conditions): Updated => {
+} = dual(4, (stored: Stored | undefined, change: Change, member: Instance | undefined, { now, version, hosting, why, usage }: Conditions): Updated => {
   if (!present(stored)) return refuse("NotFound", "No such instance");
   const slot = stored;
   if (change.ifRevision !== undefined && change.ifRevision !== slot.revision) {
     return refuse("Conflict", `The instance ${slot.name} is at revision ${slot.revision}, not ${change.ifRevision}`);
   }
   const spec = change.spec === undefined || sameSpec(change.spec, slot.spec) ? undefined : change.spec;
-  const desired = change.desired ?? slot.desired;
+  // What the network asks: a held-back instance asks to run, whatever it runs as (`asked`).
+  const wanted = asked(slot);
+  const desired = change.desired ?? wanted;
   const stopping = slot.desired === "Running" && desired === "Stopped";
   if ((stopping || spec !== undefined) && change.force !== true && occupied(member)) {
     return refuse("Occupied", `Players are on the instance ${slot.name}; force it to ${spec === undefined ? "stop" : "replace"} it`);
   }
-  const starting = desired === "Running" && (slot.desired !== "Running" || spec !== undefined);
+  // A held-back instance that is asked to run stays held back: the plan (`limits`) decides when it runs, not a start here.
+  const held = slot.limited !== undefined && desired === "Running";
+  const starting = !held && desired === "Running" && (slot.desired !== "Running" || spec !== undefined);
   const labels = change.labels ?? slot.labels;
   const wake = change.wake ?? slot.wake;
-  if (spec === undefined && desired === slot.desired && sameLabels(labels, slot.labels) && wake === slot.wake) return { _tag: "Set", slot, changed: false, volumes: [] };
+  const priority = change.priority ?? slot.priority;
+  const settled = spec === undefined && desired === wanted && sameLabels(labels, slot.labels) && wake === slot.wake && priority === slot.priority;
+  if (settled) return { _tag: "Set", slot, changed: false, volumes: [] };
   let volumes: NewVolumes = [];
   if (spec !== undefined || starting) {
-    if (hosting === undefined || (slot.host !== undefined && slot.host !== hosting.host)) return noHost();
+    if (hosting === undefined || (slot.host !== undefined && slot.host !== hosting.host)) return noHost(why);
     if (spec !== undefined) {
       const unsupported = supported(spec, hosting.capabilities);
       if (unsupported !== undefined) return unsupported;
@@ -482,12 +630,15 @@ export const set: {
     }
   }
   const retired = spec === undefined ? undefined : retire(slot);
-  const restarts = spec !== undefined || desired !== slot.desired;
+  // Only a change of what the instance runs as restarts it: a new spec, or a start or stop that changes what its host is told.
+  const restarts = spec !== undefined || (desired !== slot.desired && !held);
   const kept = spec === undefined ? slot : { ...unbound(slot), spec, generation: slot.generation + 1 };
+  const { limited: _held, ...unlimited } = kept;
   const next: Slot = {
-    ...(restarts ? withoutReady(kept) : kept),
+    ...(restarts ? withoutReady(held ? kept : unlimited) : held ? kept : unlimited),
     labels,
-    desired,
+    desired: held ? slot.desired : desired,
+    priority,
     wake,
     resourceVersion: version,
     revision: version,
@@ -787,8 +938,9 @@ export const view: {
   revision: slot.revision,
   spec: slot.spec,
   labels: slot.labels,
-  // A deleted one shows stopped while it terminates: its phase says the rest.
-  desired: slot.desired === "Gone" ? "Stopped" : slot.desired,
+  // A deleted one shows stopped while it terminates: its phase says the rest. A held-back one still asks to run (`asked`).
+  desired: askedShown(slot),
+  priority: slot.priority,
   wake: slot.wake,
   phase: phased.phase,
   ...(phased.reason === undefined ? {} : { reason: phased.reason }),
@@ -832,7 +984,7 @@ export const routeWake: {
   const onTheWay = (phase: Phase) => phase === "Pending" || phase === "Starting" || phase === "Joined";
   if (Array.some(matching, ({ slot, phase }) => slot.desired === "Running" && onTheWay(phase))) return { coming: true, wake: undefined };
   const sleeping = Array.sort(
-    Array.filter(Array.map(matching, ({ slot }) => slot), (slot) => slot.desired === "Stopped" && slot.wake !== "manual"),
+    Array.filter(Array.map(matching, ({ slot }) => slot), (slot) => slot.desired === "Stopped" && slot.limited === undefined && slot.wake !== "manual"),
     Order.mapInput(Order.String, (slot: Slot) => slot.name),
   );
   return { coming: false, wake: sleeping[0] };

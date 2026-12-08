@@ -7,19 +7,16 @@
  * names a Minekube domain: the API, the relays and the images all come from the file.
  */
 import { BunFileSystem, BunHttpClient, BunRuntime, BunSocket } from "@effect/platform-bun";
-import { Host, type HostError } from "@minekube/host";
-import type { Grant } from "@minekube/network/Instances";
-import { Array, Config, Duration, Effect, FileSystem, Layer, Option, Queue, type Redacted, Schema, Stream, SubscriptionRef } from "effect";
+import { Host, HostError, HostKeys } from "@minekube/host";
+import { type Grant, sameGrant } from "@minekube/network/Instances";
+import { Array, Config, Duration, Effect, FileSystem, Layer, Option, Queue, type Redacted, Schema, Stream, String, SubscriptionRef } from "effect";
 import { Digest, SecureRandom, Signature } from "effect/crypto";
 import { HostConfig, statusPort } from "./Config.ts";
+import { secretStore } from "./HostKey.ts";
 import * as Images from "./Images.ts";
 import * as Kubernetes from "./Kubernetes.ts";
 import * as KubernetesHost from "./KubernetesHost.ts";
 import * as Lease from "./Lease.ts";
-
-/** Whether two grants are the same, field by field. */
-const sameGrant = (a: Grant, b: Grant) =>
-  a.maxRunning === b.maxRunning && a.maxMemoryMiB === b.maxMemoryMiB && a.maxVolumeMiB === b.maxVolumeMiB && a.maxInstances === b.maxInstances && a.egress === b.egress;
 
 /**
  * The host as `config` sets it up, in the namespace `hostNamespace`, with the token `token`, until interrupted: one
@@ -80,8 +77,7 @@ export const program = Effect.gen(function* () {
   const hostNamespace = yield* Config.String("POD_NAMESPACE");
   const resolveImage = yield* Images.resolver(10 * 60_000);
   yield* Effect.logInfo(`The Kubernetes host ${identity} serves the networks that grant it at ${config.api}`);
-  const token = Effect.provideService(Host.tokenFile(config.apiTokenFile), FileSystem.FileSystem, fs);
-  // Its readiness: a token the API refuses makes the pod not ready, which kubectl and a rollout show.
+  // Its readiness: a key the API refuses makes the pod not ready, which kubectl and a rollout show.
   const health: { refused: string | undefined } = { refused: undefined };
   yield* Effect.acquireRelease(
     Effect.sync(() =>
@@ -93,7 +89,19 @@ export const program = Effect.gen(function* () {
     (server) => Effect.promise(() => server.stop(true)),
   );
   const status = (answer: Host.GrantsStatus) => Effect.sync(() => void (health.refused = answer._tag === "Refused" ? answer.reason : undefined));
-  return yield* serve({ config, hostNamespace, token, resolveImage, status }).pipe(Lease.whileLeading({ namespace: hostNamespace, name: "cloud-games-host", identity }));
+  // Only the pod that holds the lease enrolls: its key is in a Secret, which the next one to lead reads.
+  const leading = Effect.gen(function* () {
+    const store = yield* secretStore({ namespace: hostNamespace, name: config.keySecret });
+    const code = Effect.gen(function* () {
+      if (config.enrollmentFile === undefined || !(yield* fs.exists(config.enrollmentFile))) return Option.none<string>();
+      const text = yield* fs.readFileString(config.enrollmentFile);
+      return String.isNonEmpty(String.trim(text)) ? Option.some(String.trim(text)) : Option.none<string>();
+    }).pipe(Effect.mapError((error) => HostError.make({ reason: `The enrollment code: ${error.message}` })));
+    const credentials = yield* HostKeys.ensure({ host: config.host, api: config.api, store, code });
+    yield* Effect.logInfo(`${config.host} is enrolled at ${config.api}`);
+    return yield* serve({ config, hostNamespace, token: credentials.token, resolveImage, status });
+  });
+  return yield* leading.pipe(Lease.whileLeading({ namespace: hostNamespace, name: "cloud-games-host", identity }));
 }).pipe(Effect.scoped);
 
 const layers = Kubernetes.inCluster.pipe(

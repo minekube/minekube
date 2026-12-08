@@ -297,21 +297,27 @@ export const daemonCommand = Command.make("daemon", {
   )),
   network: Flag.String("network").pipe(Flag.atLeast(0), Flag.withDefault(noValues), Flag.withDescription("With --host: a network whose managed instances it runs. Without it, every network that grants the host.")),
   api: localApiFlag("With --host: the Minekube API whose networks it runs: local, a name this build knows, or a URL. Defaults to the local one (mk api)."),
-  hostTokenFile: Flag.String("host-token-file").pipe(Flag.optional, Flag.withDescription(
-    "With --host: a file with the host's token, read again for each request, such as a projected service-account token: an operator with the role host covers it, and its subject is the host's id. " +
-      "Not needed for an API on this machine, whose token mk makes and renews.",
+  hostId: Flag.String("host-id").pipe(Flag.optional, Flag.withMetavar("id"), Flag.withDescription(
+    "With --host: the host's id at the API (mk hosts create). Defaults to the local API's own host, `host`.",
+  )),
+  enrollFile: Flag.String("enroll-file").pipe(Flag.optional, Flag.withMetavar("file"), Flag.withDescription(
+    "With --host: a file with an enrollment code (mk hosts enroll <host>, good once for 15 minutes): the host makes a key of its own, shows the code with its public half and keeps the key in --host-key-file. " +
+      "Removed once used. Not needed for an API on this machine, whose host mk enrolls itself.",
+  )),
+  hostKeyFile: Flag.String("host-key-file").pipe(Flag.optional, Flag.withMetavar("file"), Flag.withDescription(
+    "With --host: where the host keeps its key (mode 600). Defaults to a file in the slot's instances directory.",
   )),
   relay: Flag.String("relay").pipe(Flag.atLeast(0), Flag.withDefault(noValues), Flag.withDescription("With --host: an iroh relay the instances' connectors pick their home relay from. Defaults to the local relay's (mk relay) for an API on this machine; required for any other.")),
   offlineMode: Flag.Boolean("offline-mode").pipe(Flag.withDefault(false), Flag.withDescription(
     "With --host: players join the instances without a Minecraft account, as the clients of mk client do. Only for a relay nobody else reaches.",
   )),
   eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription("With --host: accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the instances' Paper servers.")),
-}, ({ port, java, host, network, api, hostTokenFile, relay, offlineMode, eula }) =>
+}, ({ port, java, host, network, api, hostId, enrollFile, hostKeyFile, relay, offlineMode, eula }) =>
   Effect.gen(function* () {
     if (host) {
       // What it needs missing fails the command; a host that stops later says why.
       // No dev host: servers as production runs them, whatever their spec or mk's own environment says, as a host may run anyone's.
-      const processHost = yield* Host.serve({ api, ...(network.length === 0 ? {} : { networks: network }), tokenFile: hostTokenFile, relays: relay, offlineMode, eula, java });
+      const processHost = yield* Host.serve({ api, ...(network.length === 0 ? {} : { networks: network }), ...(Option.isSome(hostId) ? { host: hostId.value } : {}), enrollmentFile: enrollFile, keyFile: hostKeyFile, relays: relay, offlineMode, eula, java });
       yield* Effect.forkScoped(processHost.run.pipe(Effect.catch((error) => Console.error(`The process host stopped: ${error.message}`))));
     }
     yield* Console.log(`Minekube daemon on ${localUrl(port)}: API reference at /docs, OpenAPI at /openapi.json`);

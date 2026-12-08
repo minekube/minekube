@@ -1,6 +1,7 @@
 /**
- * The one-off moves of a Durable Object's storage: to admissions by epoch (`Membership.ts`, storage version 2), and to
- * roles as tuples (`Access.ts`, version 3 of a `Network`, 1 of the `Accounts`). Each object runs them when it starts,
+ * The one-off moves of a Durable Object's storage: to admissions by epoch (`Membership.ts`, storage version 2), to
+ * roles as tuples (`Access.ts`, version 3 of a `Network`, 1 of the `Accounts`), and to hosts a network uses and instances
+ * with a priority (version 4 of a `Network`). Each object runs them when it starts,
  * before it serves a call, and marks its storage (`storage`), so each runs once. After the first every server re-joins:
  * no old membership or pointer carries over.
  *
@@ -22,7 +23,7 @@ export interface Store<R> {
 
 /** The storage version of a `Directory`, and what a `Network` and the `Accounts` write now. */
 const directoryVersion = 2;
-const networkVersion = 3;
+const networkVersion = 4;
 const accountsVersion = 1;
 
 /** Records listed and deleted at a time. */
@@ -144,6 +145,23 @@ export interface Roles<R> {
 }
 
 /**
+ * What a `Network` of version 3 holds that version 4 reads differently. Each host it granted, an admin did it for the
+ * network, so the network uses it now (`uses`, its half of the grant), as a grant was before it took two halves; each
+ * managed instance gets the `priority` 0 and the `createdAt` its `since` says, the nearest it knows.
+ */
+const hostsAndPriorities = <R>({ store, roles }: { readonly store: Store<R>; readonly roles: Roles<R> }) =>
+  Effect.gen(function* () {
+    const hosts = yield* store.list({ prefix: "host:", limit: 1000 });
+    yield* roles.give(Array.map([...hosts.keys()], (key): Grant => ({ role: "uses", subject: `host:${String.slice("host:".length)(key)}` })));
+    yield* eachPage(store, "managed:", (listed) =>
+      Effect.forEach([...listed], ([key, slot]) => {
+        if (typeof slot !== "object" || slot === null || "gone" in slot || "createdAt" in slot) return Effect.void;
+        const since = "since" in slot && typeof slot.since === "number" ? slot.since : 0;
+        return store.put(key, { ...slot, priority: 0, createdAt: since });
+      }, { concurrency: 1, discard: true }));
+  });
+
+/**
  * A `Network`: its old members (`member:<id>`, now `membership:<id>`), what they reported (`instance:<id>`) and what
  * main granted them (`granted:<id>`) go. A network that had any is marked taken (`used`) first, so no account takes
  * it (`create`) once nothing of its members is stored, also when the object stops midway.
@@ -179,6 +197,7 @@ export const network = <R>({ store, roles }: { readonly store: Store<R>; readonl
       }, { concurrency: 1, discard: true }));
     // Last: a stop before it leaves the rules to move again.
     yield* sweep(store, "trust:", () => true);
+    if (from < 4) yield* hostsAndPriorities({ store, roles });
   }));
 
 /** An account that owns a network, as the `Accounts` kept it (`owns:<account>:<network>`). */

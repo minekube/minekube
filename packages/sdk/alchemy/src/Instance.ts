@@ -16,12 +16,12 @@
  * An instance is an `InstanceOf<P>`, typed by the spec's platform: a `Deployment` of Paper bundles runs on Paper
  * instances only, and a Minestom bundle does not compile for one.
  */
-import { conditionsOf, type GrantedHost, InstanceName, type EnsureRequest, type InstancePlatform, type Spec, type StatusCondition, unsupportedBy } from "@minekube/network/Instances";
+import { conditionsOf, type GrantedHost, InstanceName, runsOn, type EnsureRequest, type InstancePlatform, type Spec, type StatusCondition, unsupportedBy } from "@minekube/network/Instances";
 import { isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { Array, Effect, Order, Record, Schema } from "effect";
+import { Array, Clock, Effect, Record, Schema } from "effect";
 import { MinekubeApi } from "./Api.ts";
 import { dnsLabelOf } from "./Names.ts";
 import { type NetworkRef, networkName } from "./Network.ts";
@@ -76,17 +76,15 @@ export class InstanceRefused extends Schema.TaggedError<InstanceRefused, { reado
   }
 }
 
-/** The host a network runs new instances on: the first by id, as the API picks it. */
-const hostOf = (hosts: ReadonlyArray<GrantedHost>) => Array.head(Array.sort(hosts, Order.mapInput(Order.String, (granted: GrantedHost) => granted.host)));
-
 /**
  * What a plan can tell of `props` against the network's `hosts`, before the API is called: why the API would refuse
  * it (`refused`), and what its status will say (`conditions`). Only what the grant and the capabilities hold: the
  * running instances and the volumes of others are the API's to count.
  */
 // oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- checks an instance's props against a network's hosts: neither is the subject.
-export const checkAgainst = (props: Pick<InstanceResourceProps, "name" | "spec" | "wake">, hosts: ReadonlyArray<GrantedHost>) => {
-  const host = hostOf(hosts);
+export const checkAgainst = (props: Pick<InstanceResourceProps, "name" | "spec" | "wake">, hosts: ReadonlyArray<GrantedHost>, now: number) => {
+  // The host the network runs it on: one it uses whose grant is in force. Where there is none, the API refuses with why.
+  const host = runsOn(hosts, now);
   if (host._tag === "None") return { refused: undefined, conditions: [] as ReadonlyArray<StatusCondition> };
   const { grant, capabilities } = host.value;
   const { spec } = props;
@@ -113,7 +111,8 @@ export const InstanceProvider =
       const hosts = yield* api.call((client) => client.instances.hosts({ params: { network: props.network } })).pipe(
         Effect.orElseSucceed((): ReadonlyArray<GrantedHost> => []),
       );
-      const checked = checkAgainst(props, hosts);
+      const now = yield* Clock.currentTimeMillis;
+      const checked = checkAgainst(props, hosts, now);
       if (checked.refused !== undefined) return yield* InstanceRefused.make({ instance: props.name, reason: checked.refused });
       yield* Effect.forEach(checked.conditions, (condition) => Effect.logWarning(`${props.name}: ${condition.type}: ${condition.reason}`), { concurrency: 1, discard: true });
     });

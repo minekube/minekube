@@ -19,8 +19,8 @@ A host runs the managed instances of the networks that granted it: on a hoster's
 
 ## Before you start
 
-- An admin of the Minekube API grants your host to each network it serves, with limits: `mk hosts grant <host> --network <network> --max-running 4 --max-memory-mib 8192`. An API can also name a default host, which it grants each account's first network on its own, with its first instance (`MINEKUBE_DEFAULT_HOST`), unless that host's grant of the network was ever changed before. Your host learns of each grant and revoke while it runs, with no restart or deploy. `mk hosts list --host <host>` shows the networks that grant it.
-- Your host shows a bearer token whose subject is the host's id, signed by an operator with the role `host`. A Kubernetes host uses a projected service-account token.
+- Your host belongs to an account: `mk hosts create <host>` makes it, and `mk hosts enroll <host>` asks for a one-time code (15 minutes) that it enrolls its own key with. A host has no password and no token to copy: it makes an Ed25519 key, shows the code with the public half and a proof that it holds the private half, and keeps the key. `HostKeys` in `@minekube/host` does this (`ensure`, with a `KeyStore`: a file with mode 600, or a Kubernetes Secret), and `credentials` signs a token of two minutes for each request and socket, which is what `HostConnection` takes.
+- You grant your host to each network it serves, with limits: `mk hosts grant <host> --network <network> --max-running 4 --max-memory-mib 8192`, and `--until` to end the offer. The network's owner says it uses the host: `mk access add uses host:<host> --network <network>`. A network runs on your host only where both are written. An API can also name a default host, which it grants each account's first network on its own, with its first instance (`MINEKUBE_DEFAULT_HOST`), unless that host's grant of the network was ever changed before. Your host learns of each grant and revoke while it runs, with no restart or deploy. `mk hosts list --host <host>` shows the networks that offer it, and the ones that do not use it yet (`pending`).
 
 ## Say what you serve
 

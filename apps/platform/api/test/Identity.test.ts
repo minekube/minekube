@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { OidcRule } from "@minekube/network/Access";
+import * as Hosts from "@minekube/network/Hosts";
 import { isNetworkIssuer, issuerOf } from "@minekube/network/Registry";
 import { Array, DateTime, Effect, Layer, Redacted, Schema, String } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
@@ -224,5 +225,96 @@ describe("memberToken", () => {
       yield* refusedBy(a.sign({ iss: issuer }), both, "the token is not one of a network on this API");
       yield* refusedBy(a.sign({ iss: play }), accepting([b.id]), "no key of the issuer matches the token");
       yield* refusedBy(a.sign({ iss: play }), accepting([a.id], "minekube-login"), "the token's aud claim does not match the rules");
+    })));
+});
+
+describe("a host's token", () => {
+  const origin = "https://api.example";
+  const host = "system:serviceaccount:cloud-games-prod:cloud-games-host";
+
+  /** A host with a key the API knows, and tokens it signs. */
+  const enrolled = Effect.gen(function* () {
+    const { publicKey, secret } = yield* Hosts.generateKey;
+    return { publicKey, secret, signing: { host, origin, secret } satisfies Hosts.Signing };
+  });
+  /** The token as its bearer shows it. */
+  const bearer = (signing: Hosts.Signing) => Effect.map(Hosts.token(signing), Redacted.value);
+  /** A token of `host` that `key` signs, with claims `Signing` would not make. */
+  const signedBy = <S extends Schema.Struct<Schema.Struct.Fields>>(key: Jwk.PrivateKey, claims: S, payload: S["Type"]) =>
+    Effect.map(Jwt.sign(claims, payload, key, { kid: host }), Redacted.value);
+  const proving = (signing: Hosts.Signing, purpose: "enroll" | "rotate", bind: string) => Effect.map(Hosts.proof({ ...signing, purpose, bind }), Redacted.value);
+  const knowing = (key: Hosts.HostKey | undefined) => ({ origin, key: (id: string) => Effect.succeed(id === host ? key : undefined) });
+
+  it("names the host whose enrolled key signed it", () =>
+    run(Effect.gen(function* () {
+      const { publicKey, signing } = yield* enrolled;
+      const signed = yield* bearer(signing);
+      const got1 = yield* Identity.hostToken(signed, knowing(publicKey));
+      expect(got1).toBe(host);
+    })));
+
+  it("refuses another key's token, a host with no key or a revoked one, and a host that signs as another", () =>
+    run(Effect.gen(function* () {
+      const real = yield* enrolled;
+      const forger = yield* enrolled;
+      const forged = yield* bearer(forger.signing);
+      const got2 = yield* reason(Identity.hostToken(forged, knowing(real.publicKey)));
+      expect(got2).toBe("the token's signature does not check out");
+      // No key (never enrolled, or revoked): every token of it stops at once.
+      const signed = yield* bearer(real.signing);
+      const got3 = yield* reason(Identity.hostToken(signed, knowing(undefined)));
+      expect(got3).toBe(`${host} has no enrolled key`);
+      // Naming another host reads that host's key, which is not the signer's: a host cannot sign as another.
+      const as = yield* bearer({ ...real.signing, host: "other" });
+      const got4 = yield* reason(Identity.hostToken(as, knowing(real.publicKey)));
+      expect(got4).toBe("other has no enrolled key");
+      const other = yield* enrolled;
+      const crossed = yield* bearer({ ...other.signing, host: "other" });
+      const got5 = yield* reason(Identity.hostToken(crossed, { origin, key: (id) => Effect.succeed(id === "other" ? real.publicKey : undefined) }));
+      expect(got5).toBe("the token's signature does not check out");
+      const got6 = yield* reason(Identity.hostToken("not-a-token", knowing(real.publicKey)));
+      expect(got6).toContain("not a signed JWT");
+    })));
+
+  it("refuses a token for another API, an expired one and one that lives too long", () =>
+    run(Effect.gen(function* () {
+      const { publicKey, secret, signing } = yield* enrolled;
+      const elsewhere = yield* bearer({ ...signing, origin: "https://other.example" });
+      const got7 = yield* reason(Identity.hostToken(elsewhere, knowing(publicKey)));
+      expect(got7).toBe("the token's aud claim does not match the rules");
+      const key = yield* Jwk.importPrivate(secret, "EdDSA");
+      const claims = Schema.Struct({ iss: Schema.String, sub: Schema.String, aud: Schema.String, iat: Schema.Finite, exp: Schema.Finite });
+      const at = now();
+      const expired = yield* signedBy(key, claims, { iss: host, sub: host, aud: origin, iat: at - 600, exp: at - 120 });
+      const got8 = yield* reason(Identity.hostToken(expired, knowing(publicKey)));
+      expect(got8).toBe("the token's exp claim has expired");
+      // A token good for a day is one that could be stolen for a day.
+      const long = yield* signedBy(key, claims, { iss: host, sub: host, aud: origin, iat: at, exp: at + 24 * 3600 });
+      const got9 = yield* reason(Identity.hostToken(long, knowing(publicKey)));
+      expect(got9).toContain("lives longer than 10 minutes");
+      // And one with no issued-at time cannot be told from one that lives for ever.
+      const noIat = yield* signedBy(key, Schema.Struct({ iss: Schema.String, sub: Schema.String, aud: Schema.String, exp: Schema.Finite }), { iss: host, sub: host, aud: origin, exp: at + 60 });
+      const got10 = yield* reason(Identity.hostToken(noIat, knowing(publicKey)));
+      expect(got10).toContain("iat");
+    })));
+
+  it("proves that the key's holder asks for a purpose, bound to a code or key, and nothing else", () =>
+    run(Effect.gen(function* () {
+      const { publicKey, signing } = yield* enrolled;
+      const options = { host, key: publicKey, origin, purpose: "enroll", bind: "digest" };
+      const proved = yield* proving(signing, "enroll", "digest");
+      yield* Identity.hostProof(proved, options);
+      const got11 = yield* reason(Identity.hostProof(proved, { ...options, bind: "another" }));
+      expect(got11).toBe("the proof is for something else");
+      const got12 = yield* reason(Identity.hostProof(proved, { ...options, purpose: "rotate" }));
+      expect(got12).toBe("the proof is for something else");
+      // Another key's proof does not show this key.
+      const other = yield* enrolled;
+      const got13 = yield* reason(Identity.hostProof(proved, { ...options, key: other.publicKey }));
+      expect(got13).toBe("the token's signature does not check out");
+      // A plain token carries no purpose: it is no proof.
+      const plain = yield* bearer(signing);
+      const got14 = yield* reason(Identity.hostProof(plain, options));
+      expect(got14).toBeDefined();
     })));
 });

@@ -29,7 +29,10 @@ describe("subjects", () => {
     expect(Access.engineSubject(play, "oidc:ci")).toBe("oidc_rule:play/ci#match");
     expect(Access.engineSubject(Access.apiScope, "oidc:ci")).toBe("oidc_rule:@api/ci#match");
     expect(Access.engineSubject(play, "servers:lobby")).toBe("network:lobby#instance");
-    for (const subject of [alex, "oidc:ci", "servers:lobby"]) {
+    // A host is a subject of its own, which only `uses` takes.
+    expect(Access.engineSubject(play, "host:cloud-games")).toBe("host:cloud-games");
+    expect(Access.engineSubject(play, "host:system:serviceaccount:ns:host")).toBe("host:system:serviceaccount:ns:host");
+    for (const subject of [alex, "oidc:ci", "servers:lobby", "host:cloud-games", "host:system:serviceaccount:ns:host"]) {
       expect(Access.accessSubject(play, Access.engineSubject(play, subject))).toEqual(Option.some(subject));
     }
     // A rule of another scope is no subject of this one.
@@ -94,6 +97,43 @@ describe("plan", () => {
     const over = [...owner, ...full];
     expect(Access.plan(play, over, { adds: [], removes: [full[0] ?? owner[0]!] })).toMatchObject({ _tag: "Plan" });
   });
+});
+
+describe("hosts: who owns one, and which one a network uses", () => {
+  const cloud = Access.hostScope("cloud-games");
+  const owner = [grant("owner", alex)];
+
+  it("a network gives the role uses to a host only, a host has an owner who is an account only", () => {
+    expect(Access.plan(play, owner, { adds: [grant("uses", "host:cloud-games")], removes: [] })).toEqual({ _tag: "Plan", adds: [grant("uses", "host:cloud-games")], removes: [] });
+    for (const wrong of [alex, "oidc:ci", "servers:lobby"]) {
+      expect(Access.plan(play, owner, { adds: [grant("uses", wrong)], removes: [] })).toMatchObject({ _tag: "BadRequest" });
+    }
+    // Nothing else is given to a host, and the API has no uses.
+    expect(Access.plan(play, owner, { adds: [grant("admin", "host:cloud-games")], removes: [] })).toMatchObject({ _tag: "BadRequest" });
+    expect(Access.plan(Access.apiScope, [], { adds: [grant("uses", "host:cloud-games")], removes: [] })).toMatchObject({ _tag: "BadRequest" });
+    expect(Access.plan(cloud, [], { adds: [grant("owner", alex)], removes: [] })).toMatchObject({ _tag: "Plan" });
+    expect(Access.plan(cloud, [], { adds: [grant("owner", "oidc:ci")], removes: [] })).toMatchObject({ _tag: "BadRequest" });
+    expect(Access.plan(cloud, [], { adds: [grant("admin", alex)], removes: [] })).toMatchObject({ _tag: "BadRequest" });
+  });
+
+  it("lists the hosts a network uses with its other roles, and a host's owner as its only role", () =>
+    run(Effect.gen(function* () {
+      const database = bunDatabase();
+      const permissions = yield* Access.open({ database, id: "owners", owns: ({ type }) => type === "host" || type === "network", outbox: true });
+      yield* Access.write(permissions, play, { adds: [grant("owner", alex), grant("uses", "host:cloud-games")], removes: [] });
+      yield* Access.write(permissions, cloud, { adds: [grant("owner", sam)], removes: [] });
+      const ofPlay = yield* Access.read(permissions, play);
+      const ofCloud = yield* Access.read(permissions, cloud);
+      expect(Access.grantsOf(play, ofPlay)).toEqual([grant("owner", alex), grant("uses", "host:cloud-games")]);
+      expect(Access.grantsOf(cloud, ofCloud)).toEqual([grant("owner", sam)]);
+      // Who owns the host is the engine's to say, and nobody else is its owner.
+      const samOwns = yield* Access.can(permissions, { scope: cloud, roles: ["owner"], who: Access.account(samId) });
+      const alexOwns = yield* Access.can(permissions, { scope: cloud, roles: ["owner"], who: Access.account(alexId) });
+      expect([samOwns, alexOwns]).toEqual([true, false]);
+      // The index of who owns what keeps an account's hosts as it keeps its networks, and not the networks' uses of hosts.
+      const entries = yield* permissions.shard.outbox.pending(100);
+      expect(Array.map(Access.indexed(entries), (entry) => `${entry.tuple.object.type}:${entry.tuple.object.id} ${entry.tuple.subject.id}`)).toEqual([`network:play ${alexId}`, `host:cloud-games ${samId}`]);
+    })));
 });
 
 describe("what a role lets", () => {

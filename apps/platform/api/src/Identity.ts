@@ -1,5 +1,6 @@
 import { defaultAudience, OidcRule as OidcRuleSchema, type OidcRule } from "@minekube/network/Access";
-import { isNetworkIssuer, issuerOf, type MemberKey, type OpenIdConfiguration, type Operator } from "@minekube/network/Registry";
+import { type HostKey, tokenLifetime } from "@minekube/network/Hosts";
+import { HostId, isNetworkIssuer, issuerOf, type MemberKey, type OpenIdConfiguration, type Operator } from "@minekube/network/Registry";
 import { Array, Effect, Layer, Option, Schema, String } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
@@ -258,4 +259,79 @@ export const memberToken = Effect.fn("Identity.memberToken")(function* <R>(
     return yield* Untrusted.make({ reason: "the token's subject is not the key that signed it" });
   }
   return { network: name, id: sub };
+});
+
+/** A host's public key as a key set takes it: the id is its `kid`. */
+const hostKeyOf = (id: string, key: HostKey) => ({ kty: key.kty, crv: key.crv, x: key.x, kid: id, alg: "EdDSA", use: "sig" });
+
+/** The host a token names (`iss`), before it is verified: whose key to read. Fails when the token names none. */
+export const hostNamed = Effect.fn("Identity.hostNamed")(function* (token: string) {
+  const unverified = yield* Jwt.decodeUnverified(token).pipe(Effect.mapError(() => Untrusted.make({ reason: "the token is not a signed JWT" })));
+  const issuer = unverified.claims.iss;
+  if (typeof issuer !== "string" || !Schema.is(HostId)(issuer)) return yield* Untrusted.make({ reason: "the token names no host" });
+  return issuer;
+});
+
+/**
+ * Checks `token` against `key`, the one public key of host `id`: EdDSA, `kid`, `iss` and `sub` the host, `aud` the API's
+ * `origin`, and a lifetime of at most `tokenLifetime` seconds from `iat` (both required), so a stolen token is good for
+ * minutes, never for good.
+ */
+const checkedHost = Effect.fn("Identity.checkedHost")(function* <A, I>(
+  id: string,
+  token: string,
+  key: HostKey,
+  options: { readonly origin: string; readonly claims: Schema.Codec<A, I> },
+) {
+  const verified = yield* Jwt.verifyWithKeySet(options.claims, token, {
+    issuer: id,
+    audience: options.origin,
+    algorithms: ["EdDSA"],
+    clockTolerance: "30 seconds",
+    requiredClaims: ["exp", "iat", "sub", "aud", "iss"],
+  }).pipe(
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the key set is the host's one key now, and verifies this one token.
+    Effect.provide(Layer.unwrap(localKeys({ keys: [hostKeyOf(id, key)] })).pipe(
+      Layer.provideMerge(Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))),
+    )),
+    Effect.mapError((error) => (Schema.is(Untrusted)(error) ? error : Untrusted.make({ reason: why(error) }))),
+  );
+  const { sub, exp, iat } = verified.registeredClaims;
+  if (sub !== id || verified.protectedHeader.kid !== id) return yield* Untrusted.make({ reason: "the token's subject is not the host whose key signed it" });
+  if (exp === undefined || iat === undefined || exp - iat > tokenLifetime) {
+    return yield* Untrusted.make({ reason: `the token lives longer than ${tokenLifetime / 60} minutes: a host signs a new one for each request` });
+  }
+  return verified.claims;
+});
+
+/**
+ * The host whose key signed `token`, a request's credential: its `iss` names the host, `key` reads that host's public
+ * key now (none for a host without one, or revoked: so its tokens stop at once), and the token must check out against
+ * it (`checkedHost`). Fails with the reason otherwise.
+ */
+export const hostToken = Effect.fn("Identity.hostToken")(function* <R>(
+  token: string,
+  options: { readonly origin: string; readonly key: (host: string) => Effect.Effect<HostKey | undefined, never, R> },
+) {
+  const id = yield* hostNamed(token);
+  const key = yield* options.key(id);
+  if (key === undefined) return yield* Untrusted.make({ reason: `${id} has no enrolled key` });
+  yield* checkedHost(id, token, key, { origin: options.origin, claims: Schema.Struct({}) });
+  return id;
+});
+
+/** What a host's proof says besides who and when: why it was signed, and what it binds to. */
+const Proof = Schema.Struct({ purpose: Schema.String, bind: Schema.String });
+
+/**
+ * A proof that whoever shows `key` holds its private key, as a token it signed (`checkedHost`) for `purpose` (`enroll`,
+ * `rotate`), bound to `bind` (the code's digest, the new key's `x`): so a code or a key cannot be paired with another
+ * host's key or replayed for another purpose. Fails with the reason otherwise.
+ */
+export const hostProof = Effect.fn("Identity.hostProof")(function* (
+  token: string,
+  options: { readonly host: string; readonly key: HostKey; readonly origin: string; readonly purpose: string; readonly bind: string },
+) {
+  const proof = yield* checkedHost(options.host, token, options.key, { origin: options.origin, claims: Proof });
+  if (proof.purpose !== options.purpose || proof.bind !== options.bind) return yield* Untrusted.make({ reason: "the proof is for something else" });
 });

@@ -391,7 +391,8 @@ describe("the Kubernetes host", () => {
       const at = yield* paths;
       const config: HostConfig = {
         api: api.url,
-        apiTokenFile: "/unused",
+        host: "cloud-games",
+        keySecret: "cloud-games-host-key",
         relays: setup.relays,
         serviceAccount: setup.serviceAccount,
         instanceRole: setup.instanceRole,

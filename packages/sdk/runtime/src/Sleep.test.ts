@@ -47,6 +47,7 @@ const api = (options: { readonly occupied?: boolean; readonly unreachable?: bool
     labels: {},
     desired: state.desired,
     wake: "onRoute",
+    priority: 0,
     phase: state.desired === "Running" ? "Ready" : "Stopping",
   });
   const unreachable = ApiError.make({ reason: "connection refused" });

@@ -23,6 +23,7 @@ export type { BundleAttributes, BundleProps } from "./Bundle.ts";
 export { LoginServer, loginAudience, type LoginClient, type ServerEndpoint, TokenUnavailable } from "./Bindings.ts";
 export { Deployment, type DeploymentProps, type BundleOf } from "./Deployment.ts";
 export { Grant, type GrantAttributes, type GrantProps } from "./Grant.ts";
+export { Host, host, type HostAttributes, type HostProps } from "./Host.ts";
 export { Instance, type InstanceAttributes, type InstanceOf, type InstanceProps, InstanceRefused } from "./Instance.ts";
 export { LoginServerToken } from "./LoginServer.ts";
 export { Oidc, type OidcAttributes, type OidcProps } from "./Oidc.ts";

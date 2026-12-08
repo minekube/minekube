@@ -21,7 +21,7 @@
  */
 import { Assigned, type Capacity, Capabilities, Enrollment, type GrantedNetwork, GrantedNetworks, type InstanceName, NotGranted, type Observed } from "@minekube/network/Instances";
 import { NetworkName } from "@minekube/network/Registry";
-import { Array, Cause, Context, Duration, Effect, Exit, Fiber, FiberMap, FileSystem, Layer, Option, Queue, Random, Redacted, Schedule, Schema, Scope, Semaphore, Stream, String } from "effect";
+import { Array, Cause, Context, Duration, Effect, Exit, Fiber, FiberMap, Layer, Option, Queue, Random, Redacted, Schedule, Schema, Scope, Semaphore, Stream, String } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { Socket } from "effect/socket";
 
@@ -86,9 +86,9 @@ export interface Host<R> {
 export const make = <R>(host: Host<R>): Host<R> => host;
 
 /**
- * How a host reaches the Minekube API: its URL, the host's bearer token (an operator with the role `host` covers it,
- * its subject is the host's id), read again for each request and socket, as a projected token file rotates; and the
- * networks to serve, a set that may change while the host runs.
+ * How a host reaches the Minekube API: its URL, the host's bearer token, signed with the key the host made (`HostKeys`,
+ * `credentials`) and short-lived, so it is asked for again for each request and socket; and the networks to serve, a set
+ * that may change while the host runs.
  */
 export class HostConnection extends Context.Service<HostConnection, {
   readonly api: string;
@@ -102,7 +102,7 @@ export class HostConnection extends Context.Service<HostConnection, {
 }>()("@minekube/host/Host/HostConnection") {}
 
 /**
- * A `HostConnection` to the API at `api`. `token` is read for every request (`tokenFile` reads a file each time).
+ * A `HostConnection` to the API at `api`. `token` is asked for every request and socket (`HostKeys.credentials` signs a new one each time).
  * `networks` is the networks to serve: without it, the networks that grant the host, live (`grantedNetworks`); else a
  * fixed list, or a stream of the whole set each time it changes. `resync` names networks to reconcile again, each as it
  * comes, as after a change of its grant. `capacity` is what the host says its grants may add up to, with its read of its
@@ -129,15 +129,6 @@ export const layer = <R = never>(options: {
         http: yield* HttpClient.HttpClient,
         webSocket: yield* Socket.WebSocketConstructor,
       });
-    }),
-  );
-
-/** The token in `file`, read anew each time: a projected service-account token, or one `mk` renews. */
-export const tokenFile = (file: string): Effect.Effect<Redacted.Redacted<string>, HostError, FileSystem.FileSystem> =>
-  Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(file)).pipe(
-    Effect.mapBoth({
-      onSuccess: (text) => Redacted.make(String.trim(text)),
-      onFailure: (error) => HostError.make({ reason: `The host's token file ${file}: ${error.message}` }),
     }),
   );
 
