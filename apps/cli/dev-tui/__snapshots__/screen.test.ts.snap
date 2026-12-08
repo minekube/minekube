@@ -170,7 +170,7 @@ exports[`the view at 100 columns, 30 rows starting 1`] = `
 │                                      ││                                                          │
 │                                      ││                                                following │
 ╰──────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
- c client  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit            
+ c client  p profile  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit 
 "
 `;
 
@@ -204,7 +204,7 @@ exports[`the view at 100 columns, 30 rows running 1`] = `
 │                                      ││                    on the first row only                 │
 │                                      ││                                                following │
 ╰──────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
- c client  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit            
+ c client  p profile  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit 
 "
 `;
 
@@ -238,7 +238,7 @@ exports[`the view at 100 columns, 30 rows the stack applying 1`] = `
 │                                      ││                                                          │
 │                                      ││                                                following │
 ╰──────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
- c client  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit            
+ c client  p profile  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit 
 "
 `;
 
@@ -272,7 +272,7 @@ exports[`the view at 100 columns, 30 rows a save that failed 1`] = `
 │                                      ││ 12:00:57 stack   ✗ game: failed                          │
 │                                      ││                                                following │
 ╰──────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
- c client  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit            
+ c client  p profile  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit 
 "
 `;
 
@@ -306,7 +306,7 @@ exports[`the view at 100 columns, 30 rows console 1`] = `
 │                                      ││                                                following │
 ╰──────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
  tui-game/main › list▏                              Tab server · ↑ history · Enter send · Esc close 
- c client  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit            
+ c client  p profile  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit 
 "
 `;
 
@@ -360,7 +360,7 @@ exports[`the view at 160 columns, 50 rows starting 1`] = `
 │                                                ││                                                                                                            │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- c client  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit                                                                        
+ c client  p profile  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit                                                             
 "
 `;
 
@@ -414,7 +414,7 @@ exports[`the view at 160 columns, 50 rows running 1`] = `
 │                                                ││                    it wraps under itself and keeps its time and source on the first row only               │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- c client  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit                                                                        
+ c client  p profile  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit                                                             
 "
 `;
 
@@ -468,7 +468,7 @@ exports[`the view at 160 columns, 50 rows the stack applying 1`] = `
 │                                                ││                                                                                                            │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- c client  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit                                                                        
+ c client  p profile  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit                                                             
 "
 `;
 
@@ -522,7 +522,7 @@ exports[`the view at 160 columns, 50 rows a save that failed 1`] = `
 │                                                ││ 12:00:57 stack   ✗ game: failed                                                                            │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- c client  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit                                                                        
+ c client  p profile  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit                                                             
 "
 `;
 
@@ -576,7 +576,7 @@ exports[`the view at 160 columns, 50 rows console 1`] = `
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  tui-game/main › list▏                                                                                          Tab server · ↑ history · Enter send · Esc close 
- c client  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit                                                                        
+ c client  p profile  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit                                                             
 "
 `;
 

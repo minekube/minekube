@@ -14,7 +14,7 @@ Measure instead of guessing. Profile when:
 
 ## Before you start
 
-You need the dev server of your project's slot, started by `mk server`, and the slot's daemon: run `mk daemon` in a terminal. The servers your stack declares, which `mk dev` runs, have no profiler endpoint yet. `mk profile` calls the daemon, which reaches the dev server's profiler endpoint on `127.0.0.1` (port 4777 in slot 0), so nothing about it is reachable from another machine or through a relay.
+You need a dev server of your project's slot and the slot's daemon. With `mk server`, the dev server is the one it runs, and you run `mk daemon` in a terminal. With `mk dev`, it is the first server of your stack that `mk dev` started: it holds the slot's profiler endpoint until it stops, and `mk dev` starts the daemon when you press `p`. `mk profile` calls the daemon, which reaches the dev server's profiler endpoint on `127.0.0.1` (port 4777 in slot 0), so nothing about it is reachable from another machine or through a relay.
 
 ## Profile
 
@@ -38,7 +38,7 @@ JavaScript, where the 1480 samples (one per 10 ms of the bundle thread's JS) lan
     9.1%  getNearbyEntities (engine)
 ```
 
-Use `--seconds 40` for a longer run and `--period 1` to look every millisecond. To start and stop yourself, use `mk profile start` and `mk profile stop`.
+Use `--seconds 40` for a longer run and `--period 1` to look every millisecond. In `mk dev`, press `p` for the same. To start and stop yourself, use `mk profile start` and `mk profile stop`.
 
 ## Read the result
 

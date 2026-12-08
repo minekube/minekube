@@ -41,6 +41,7 @@ export interface Key {
 /** Every key of the full-screen view, in the order the footer shows them. */
 export const keys: ReadonlyArray<Key> = [
   { key: "c", label: "client", title: "Start a Minecraft client that joins", command: "mk client", keep: 9 },
+  { key: "p", label: "profile", title: "Profile the stack's first server for 15 seconds: where the JS and the JVM spend their time", command: "mk profile run", keep: 0 },
   { key: "/", label: "console", title: "Send a command to a server's console", keep: 7 },
   { key: "←→", label: "log", title: "Show the log of another source", keep: 6 },
   { key: "f", label: "find", title: "Find in the log", keep: 2 },

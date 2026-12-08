@@ -59,6 +59,15 @@ describe("stopping", () => {
 });
 
 describe("the keys", () => {
+  test("p profiles the stack's first server, and says so while the profile runs", () => {
+    const model = fold({ model: start(size), events: running });
+    const started = keys(model, key("p"));
+    expect(started.out).toEqual([{ _tag: "Run", key: "p" }]);
+    const again = keys(started.model, key("p"));
+    expect(again.out).toEqual([]);
+    expect(again.model.notice?.text).toBe("p still runs; its lines are in the log");
+  });
+
   test("c starts a client, says so while the session says it runs, and starts another once it exited", () => {
     const model = fold({ model: start(size), events: starting });
     const started = keys(model, key("c"));

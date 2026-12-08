@@ -33,6 +33,7 @@ import { type InstancePlatform, type Observed, Spec } from "@minekube/network/In
 import { PlatformVersion } from "@minekube/network/Registry";
 import { devAddresses, devDirectoriesIn } from "@minekube/alchemy/DevSlot";
 import { Array, Cause, Clock, Console, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, Order, Path, Queue, Record, Schedule, Schema, Scope, Stream, String } from "effect";
+import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { home, javaExecutable, runtimeJar, versions as pinnedVersions } from "./installation.ts";
@@ -44,6 +45,7 @@ import { localJoin } from "./addresses.ts";
 import { irohRelayOf, listening, slotRelay } from "./relay.ts";
 import { localPort, localServer, nativeAccess, prepareMinestom, runtimeData, setLine } from "./server.ts";
 import { noProfiler, offlineUuid, productionEnvironment } from "./development.ts";
+import { controlEnvironment } from "./profiler-control.ts";
 import { paperJars } from "./types.ts";
 import { killedStarting, readiness, stopped, stopOverStdin } from "./stop.ts";
 import { linkDirectory, pointsAt } from "./links.ts";
@@ -99,6 +101,12 @@ export interface DevelopmentGrant {
    * (`motdOf`). The host's, not the spec's, so a new branch is no new generation, which would wipe their data.
    */
   readonly motd: string;
+  /**
+   * The environment that gives a server the slot's profiler endpoint (`controlEnvironment`), for `mk profile` and mk
+   * dev's `p`. The slot has one: the first development instance the host starts holds it until it stops, and the
+   * next one started after that gets it. None without.
+   */
+  readonly profiler?: Effect.Effect<Readonly<Record<string, string>>, Host.HostError>;
 }
 
 /** What a host grants an instance: its servers' environment, its console, MOTD and login API. */
@@ -284,6 +292,8 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
   /** The newest generation of each instance whose ignored `development` this host has said: once each. */
   const ignoredSaid = new Map<string, number>();
   let starts = 0;
+  // The development instance that holds the slot's profiler endpoint (`DevelopmentGrant.profiler`), by its start.
+  let profiled: { readonly key: string; readonly start: number } | undefined;
 
   const observe = (network: string, observed: Observed) => Effect.asVoid(Queue.offer(seen, { network, observed }));
   const directory = (network: string, name: string) => path.join(options.instances, network, name);
@@ -670,6 +680,10 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
       const args = yield* serverCommand(network, instance.name, spec, data);
       starts += 1;
       const start = starts;
+      const profiler = options.development?.profiler;
+      const profiles = profiler !== undefined && (profiled === undefined || profiled.key === key);
+      if (profiles) profiled = { key, start };
+      const profilerEnvironment = profiles ? yield* profiler : {};
       // A login server: its network is the API's login server by a role, which mk (the local API's admin) gives.
       const loggingIn = Option.match(grant.loginApi, {
         onNone: () => Effect.succeed(grant.environment),
@@ -682,9 +696,10 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
       });
       // A server that failed for good (CrashLoop) runs no more: the next reconcile starts it again.
       const supervised = Effect.scoped(Effect.flatMap(loggingIn, (environment) =>
-        supervise(network, instance.name, generation, data, args, serverCommand(network, instance.name, spec, data), spec.platform, environment))).pipe(
+        supervise(network, instance.name, generation, data, args, serverCommand(network, instance.name, spec, data), spec.platform, { ...environment, ...profilerEnvironment }))).pipe(
         Effect.ensuring(Effect.sync(() => {
           if (running.get(key)?.start === start) running.delete(key);
+          if (profiled?.start === start) profiled = undefined;
         })),
       );
       const fiber = yield* Effect.forkIn(supervised, scope);
@@ -916,7 +931,16 @@ export const devHost = Effect.fn("devHost")(function* (options: {
     // A dev host: it grants the instances' `development` (`granted`). Players reach them through the relay, so it
     // decides who can: the one started here listens on this machine only; one mk dev did not start may listen anywhere
     // (`mk relay --listen`), where anyone could take an operator's name. The login server role is the local API's own.
-    const development: DevelopmentGrant = { loopbackOnly: Option.isSome(joins), loginApi: Option.map(localPort(api), (port) => `http://localhost:${port}`), motd: options.motd };
+    const services = yield* Effect.context<FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom>();
+    const development: DevelopmentGrant = {
+      loopbackOnly: Option.isSome(joins),
+      loginApi: Option.map(localPort(api), (port) => `http://localhost:${port}`),
+      motd: options.motd,
+      profiler: controlEnvironment({ ring: false }).pipe(
+        Effect.mapError((error) => Host.HostError.make({ reason: `The profiler endpoint: ${error.message}` })),
+        Effect.provideContext(services),
+      ),
+    };
     yield* visibly("host", true, serve({
       development,
       api,
