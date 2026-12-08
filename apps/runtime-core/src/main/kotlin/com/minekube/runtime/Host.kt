@@ -41,7 +41,7 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
         val resolution = cpuClock.resolution
         val usable = cpuClock.usable()
         if (!usable && resolution != null && ThreadClock.announceCoarse.compareAndSet(false, true)) {
-            logger.info("[$id] The thread CPU clock moves in steps of ${format(resolution / 1_000_000.0)} ms here, too coarse to say how much of a slow call ran on the CPU: its warnings leave that out.")
+            logger.info("[$id] The thread CPU clock moves in steps of ${format(resolution / 1_000_000.0)} ms here, too coarse to say how much of a slow call ran on the CPU: its warnings say the CPU was not measured.")
         }
         usable
     }

@@ -10,6 +10,7 @@ import kotlin.concurrent.thread
 /** A platform whose bundle thread is the caller's, for a host that needs no thread of its own. */
 internal object OnItsThread : Platform<Host> {
     override val bundleThreadName = "bundle thread of the test"
+    override val callBudget = 10L
     override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
     override fun host(id: String) = error("not used")
     override fun log(message: String, failure: Boolean) {}
@@ -25,6 +26,7 @@ internal class ProfilingPlatform : Platform<ProfilingPlatform.TestHost> {
     val notified: List<String> get() = synchronized(messages) { messages.toList() }
 
     override val bundleThreadName = "test thread"
+    override val callBudget = 10L
     override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
     override fun host(id: String) = TestHost(id, this)
     override fun log(message: String, failure: Boolean) {

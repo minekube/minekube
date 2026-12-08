@@ -89,7 +89,7 @@ minekube({
 
 ## The profiler is a development tool
 
-The profiler endpoint exists only on the dev server that `mk server` starts, and it answers only on `127.0.0.1` with a token that `mk server` gives the process. A bundle can read its own server's environment, so do not run untrusted bundles on a dev server you profile. The recording leaves out the environment variables, system properties and command line of the JVM, so no token or secret is in a file you share.
+The profiler endpoint exists only on the dev server that `mk server` starts, and it answers only on `127.0.0.1` with a token that `mk server` leaves in a file (`MINEKUBE_CONTROL_TOKEN_FILE`), which only your user reads. A bundle can read its own server's environment and that file, so do not run untrusted bundles on a dev server you profile. The recording leaves out the environment variables, system properties, command line, other processes and the options of agents of the JVM, even when another JFR recording runs beside it, so no token or secret is in a file you share.
 
 ## Related
 

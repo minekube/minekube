@@ -31,7 +31,8 @@ internal class JsSampler(engine: Engine) {
      * The samples as Chrome's `.cpuprofile`: the call tree as nodes with their frames, and the samples in time order
      * with the time between them. The frames name the bundle's file (`hub.js`) and the generated code's line and column,
      * which the CLI maps back to the sources with the bundle's source map. [revisions] says which revision of each
-     * bundle the frames are of, in a field of its own beside the profile's.
+     * bundle runs now; each script (a bundle's file at one revision, `scriptId` of the frames) says its own bundle and
+     * revision in `minekube.scripts`, which is what maps a frame with its own revision's source map after a swap.
      */
     fun cpuProfile(revisions: Map<String, String>): String {
         // The tree's nodes by id - 2 (the root is 1), in the order the tree is walked.
@@ -39,13 +40,17 @@ internal class JsSampler(engine: Engine) {
         val timed = ArrayList<Hit>()
         // Samples whose time the sampler did not keep (it keeps them up to a limit), by node.
         val untimed = ArrayList<Hit>()
+        // A script is a bundle's file at one revision: a swap's samples stay with the revision that ran, as the sampler keeps those of closed contexts.
         val scripts = HashMap<String, Int>()
+        val scriptRevisions = HashMap<Int, Pair<String, String>>()
         fun add(node: ProfilerNode<CPUSampler.Payload>): Int {
             val id = nodes.size + 2
             nodes.add("")
             val section = node.sourceSection?.takeIf { it.isAvailable }
             val url = section?.source?.name ?: ""
-            val script = if (url.isEmpty()) 0 else scripts.getOrPut(url) { scripts.size + 1 }
+            val of = bundleOfSource(section?.source?.uri)
+            val script = if (url.isEmpty()) 0 else scripts.getOrPut(section?.source?.uri?.toString() ?: url) { scripts.size + 1 }
+            if (script != 0 && of != null) scriptRevisions[script] = of
             val times = node.payload.selfHitTimes
             times.forEach { timed.add(Hit(it, id)) }
             repeat(maxOf(node.payload.selfHitCount - times.size, 0)) { untimed.add(Hit(0, id)) }
@@ -74,10 +79,11 @@ internal class JsSampler(engine: Engine) {
         }
         val rootFrame = callFrame("(root)", 0, "", -1, -1)
         val bundles = revisions.entries.sortedBy { it.key }.joinToString(",") { "${quote(it.key)}:${quote(it.value)}" }
+        val scriptList = scriptRevisions.entries.sortedBy { it.key }.joinToString(",") { "\"${it.key}\":{\"bundle\":${quote(it.value.first)},\"revision\":${quote(it.value.second)}}" }
         return "{\"nodes\":[{\"id\":1,\"callFrame\":$rootFrame,\"hitCount\":0,\"children\":[${roots.joinToString(",")}]}" +
             nodes.joinToString("") { ",$it" } +
             "],\"startTime\":$start,\"endTime\":$at,\"samples\":[${samples.joinToString(",")}],\"timeDeltas\":[${deltas.joinToString(",")}]," +
-            "\"minekube\":{\"periodMillis\":$periodMillis,\"bundles\":{$bundles}}}"
+            "\"minekube\":{\"periodMillis\":$periodMillis,\"bundles\":{$bundles},\"scripts\":{$scriptList}}}"
     }
 
     private fun callFrame(name: String, script: Int, url: String, line: Int, column: Int) =

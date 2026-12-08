@@ -88,14 +88,14 @@ class SlowCallTest {
     }
 
     @Test
-    fun `a clock too coarse for a call of 10 ms is never read, and the warning leaves the CPU out`() {
+    fun `a clock too coarse for a call of 10 ms is never read, and the warning says the CPU was not measured`() {
         // Said already, as the one note of the JVM: a warning is all this test looks at.
         ThreadClock.announceCoarse.set(true)
         val clock = CountingClock(resolution = 10_000_000)
         val coarse = TestHost(OnItsThread(budget = 10), clock)
         coarse.queue("busy") { Thread.sleep(30) }
         assertEquals(0, clock.reads)
-        assertTrue(single().startsWith("[test] busy took ") && !single().contains("on the CPU"), single())
+        assertTrue(single().startsWith("[test] busy took ") && !single().contains("on the CPU") && single().contains("CPU not measured"), single())
     }
 
     @Test
@@ -120,7 +120,7 @@ class SlowCallTest {
             logger.removeHandler(noted)
         }
         assertEquals(1, infos.size, "$infos")
-        assertTrue(infos[0].contains("steps of 10.0 ms") && infos[0].contains("leave that out"), infos[0])
+        assertTrue(infos[0].contains("steps of 10.0 ms") && infos[0].contains("CPU was not measured"), infos[0])
     }
 
     @Test

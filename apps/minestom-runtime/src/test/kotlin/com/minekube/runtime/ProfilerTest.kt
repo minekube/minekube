@@ -94,6 +94,8 @@ class ProfilerTest {
             assertTrue(Regex("\"functionName\":\"hotLoop\",\"scriptId\":\"\\d+\",\"url\":\"game.js\",\"lineNumber\":0,").containsMatchIn(profile), profile.take(2000))
             val revision = platform.notified.first { it.startsWith("Installed game") }.substringAfter("(").substringBefore(")")
             assertTrue(profile.contains("\"bundles\":{\"game\":\"$revision\"}"), "$revision ${profile.takeLast(200)}")
+            // Each script says the bundle and the revision it is of.
+            assertTrue(Regex("\"scripts\":\\{\"\\d+\":\\{\"bundle\":\"game\",\"revision\":\"$revision\"}}").containsMatchIn(profile), profile.takeLast(300))
             // A sample of the tree, with the time before it.
             val samples = Regex("\"samples\":\\[([^\\]]*)\\]").find(profile)!!.groupValues[1].split(",").filter { it.isNotEmpty() }
             val deltas = Regex("\"timeDeltas\":\\[([^\\]]*)\\]").find(profile)!!.groupValues[1].split(",").filter { it.isNotEmpty() }
@@ -102,6 +104,42 @@ class ProfilerTest {
             assertTrue(deltas.all { it.toLong() >= 0 }, "$deltas")
             assertEquals(null, bundles.profiler.samplerState())
             assertTrue(assertFailsWith<IllegalStateException> { bundles.profiler.stopSampler() }.message!!.contains("does not run"))
+        } finally {
+            platform.onThread { bundles.close() }
+            platform.close()
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `after a swap the sampler's frames are of two scripts, one for each revision that ran`() {
+        val directory = Files.createTempDirectory("minekube-profile")
+        val platform = ProfilingPlatform()
+        val bundles = Bundles(platform, directory)
+        val game = """
+            function hotLoop(n) { let sum = 0; for (let i = 0; i < n; i++) sum += Math.sqrt(i) % 7; return sum; }
+            globalThis.minekubeBundle = { start() { hotLoop(2e7); }, stop() {} };
+        """.trimIndent()
+        fun installed(count: Int) {
+            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
+            while (platform.notified.count { it.startsWith("Installed game") || it.startsWith("Reloaded game") } < count) {
+                check(System.nanoTime() < until) { "never loaded" }
+                platform.onThread { bundles.sync() }
+                Thread.sleep(20)
+            }
+        }
+        try {
+            bundles.profiler.startSampler(1)
+            Files.writeString(directory.resolve("game.js"), game)
+            installed(1)
+            Files.writeString(directory.resolve("game.js"), "$game\n// second revision\n")
+            installed(2)
+            val profile = bundles.profiler.stopSampler()
+            val revisions = Regex("\"revision\":\"([0-9a-f]{8})\"").findAll(profile.substringAfter("\"scripts\"")).map { it.groupValues[1] }.toList()
+            assertEquals(2, revisions.toSet().size, profile.takeLast(400))
+            // The revision the bundles list names is the second one; the first one's frames keep their own script.
+            val scriptsOfHotLoop = Regex("\"functionName\":\"hotLoop\",\"scriptId\":\"(\\d+)\"").findAll(profile).map { it.groupValues[1] }.toSet()
+            assertEquals(2, scriptsOfHotLoop.size, profile.take(3000))
         } finally {
             platform.onThread { bundles.close() }
             platform.close()

@@ -4,9 +4,21 @@ import org.graalvm.polyglot.Context
 import org.graalvm.polyglot.Engine
 import org.graalvm.polyglot.Source
 import org.graalvm.polyglot.Value
+import java.net.URI
 import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
 import java.util.HexFormat
+
+/** The URI of the source of revision [revision] of bundle [id]: `minekube:/<id>/<revision>.js`. */
+internal fun sourceUri(id: String, revision: String): URI = URI("minekube", null, "/$id/$revision.js", null)
+
+/** The bundle id and revision a [sourceUri] names, or null for any other URI. */
+internal fun bundleOfSource(uri: URI?): Pair<String, String>? {
+    if (uri == null || uri.scheme != "minekube") return null
+    val parts = uri.path.removePrefix("/").split("/")
+    if (parts.size != 2 || !parts[1].endsWith(".js")) return null
+    return parts[0] to parts[1].removeSuffix(".js")
+}
 
 /** One installed bundle: its own JS context, its revision, and everything its host owns. */
 internal class Bundle<H : Host>(
@@ -38,7 +50,8 @@ internal class Bundle<H : Host>(
         host.revision = revision
         val bindings = context.getBindings("js")
         bindings.putMember("__minekubeHost", host)
-        context.eval(Source.newBuilder("js", source.toString(Charsets.UTF_8), "$id.js").build())
+        // Named as the file is, for stack traces; its URI names the revision too, which a profile of a swap tells apart.
+        context.eval(Source.newBuilder("js", source.toString(Charsets.UTF_8), "$id.js").uri(sourceUri(id, revision)).build())
         val bundle = bindings.getMember("minekubeBundle")
         require(bundle != null && bundle.canInvokeMember("start")) { "The bundle does not export start()" }
         // The first date or text formatted in the process loads ICU's tables, which took the hub's main thread

@@ -5,13 +5,16 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /**
  * The profiler's endpoint for the process that started this server, a development server: HTTP on 127.0.0.1, answering
- * only requests that carry [token]. The host (`mk server`) gives the port and the token in `MINEKUBE_CONTROL_PORT` and
- * `MINEKUBE_CONTROL_TOKEN`; without both there is no endpoint, which is every production instance. It is not the
+ * only requests that carry [token]. The host (`mk server`) gives the port in `MINEKUBE_CONTROL_PORT` and the path of
+ * a file holding the token in `MINEKUBE_CONTROL_TOKEN_FILE`, as the login token is given (the token itself would sit in
+ * the process's environment, which `ps` and a crash report show); without both there is no endpoint, which is every
+ * production instance. It is not the
  * connector's control channel, nothing forwards it, and a relay never reaches it.
  *
  * Four checks come before any route, each on its own:
@@ -84,9 +87,8 @@ internal class Control private constructor(private val profiler: Profiler, priva
         } catch (failure: IllegalStateException) {
             reply(exchange, 409, "text/plain", (failure.message ?: "Not now").toByteArray())
         } catch (failure: IllegalArgumentException) {
+            // A malformed number among them (NumberFormatException is one).
             reply(exchange, 400, "text/plain", (failure.message ?: "Bad request").toByteArray())
-        } catch (failure: NumberFormatException) {
-            reply(exchange, 400, "text/plain", "A number is not one".toByteArray())
         }
     }
 
@@ -102,7 +104,7 @@ internal class Control private constructor(private val profiler: Profiler, priva
     }
 
     /** Sends the file, which is deleted. */
-    private fun file(exchange: HttpExchange, path: java.nio.file.Path) {
+    private fun file(exchange: HttpExchange, path: Path) {
         try {
             reply(exchange, 200, "application/octet-stream", Files.readAllBytes(path))
         } finally {
@@ -128,14 +130,23 @@ internal class Control private constructor(private val profiler: Profiler, priva
         const val MIN_TOKEN = 32
 
         /**
-         * The endpoint the environment asks for, or null: the port in `MINEKUBE_CONTROL_PORT` (0 for any free one), the
-         * token in `MINEKUBE_CONTROL_TOKEN`. Says why in [log] when it could not start; never fails the runtime.
+         * The endpoint the environment asks for, or null: the port in `MINEKUBE_CONTROL_PORT` (0 for any free one; empty is
+         * none, as a host that grants nothing sets it), the token in the file `MINEKUBE_CONTROL_TOKEN_FILE` names. Says
+         * why in [log] when it could not start; never fails the runtime.
          */
         internal fun fromEnvironment(profiler: Profiler, log: (String) -> Unit): Control? {
-            val port = System.getenv("MINEKUBE_CONTROL_PORT") ?: return null
-            val token = System.getenv("MINEKUBE_CONTROL_TOKEN") ?: ""
+            val port = System.getenv("MINEKUBE_CONTROL_PORT")?.takeIf { it.isNotBlank() } ?: return null
+            val file = System.getenv("MINEKUBE_CONTROL_TOKEN_FILE")?.takeIf { it.isNotBlank() }
+            val token = file?.let {
+                try {
+                    Files.readString(Path.of(it)).trim()
+                } catch (failure: Exception) {
+                    log("The profiler endpoint's token file $it cannot be read: ${failure.message}")
+                    return null
+                }
+            } ?: ""
             if (token.length < MIN_TOKEN) {
-                log("MINEKUBE_CONTROL_PORT is set without a MINEKUBE_CONTROL_TOKEN of at least $MIN_TOKEN characters: no profiler endpoint")
+                log("MINEKUBE_CONTROL_PORT is set without a MINEKUBE_CONTROL_TOKEN_FILE holding a token of at least $MIN_TOKEN characters: no profiler endpoint")
                 return null
             }
             return try {

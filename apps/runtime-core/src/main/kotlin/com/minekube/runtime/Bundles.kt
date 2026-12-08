@@ -106,6 +106,9 @@ class Bundles<H : Host>(
 
     init {
         Files.createDirectories(directory)
+        // Measures the thread CPU clock once, here and not at the first call into a bundle: where the clock is coarse
+        // (gVisor) that takes tens of milliseconds, which the bundle thread would spend as the server starts.
+        loader.execute { ThreadClock.resolution }
     }
 
     fun sync() {

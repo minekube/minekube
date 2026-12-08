@@ -3,6 +3,7 @@ package com.minekube.runtime
 import jdk.jfr.Configuration
 import jdk.jfr.FlightRecorder
 import jdk.jfr.Recording
+import jdk.jfr.consumer.RecordingFile
 import org.graalvm.polyglot.Engine
 import java.nio.file.Files
 import java.nio.file.Path
@@ -20,8 +21,10 @@ import java.time.Instant
  * temporary directory, so it can run for as long as the server does, and [snapshot] writes what it holds without
  * stopping it, as often as asked. (A recording in memory only would hand each dump the events since the last one, and
  * keep nothing.) Events that carry the process's
- * environment, system properties, command line or process list are switched off ([scrubbed]): the connector's settings
- * reach a server through them, and a recording is something a developer hands to others.
+ * environment, system properties, command line, process list or agent options are switched off ([scrubbed]), and are
+ * also left out of every file written ([dump]): JFR's chunks are shared by all recordings of the JVM, so another one
+ * (`jcmd JFR.start`, an attached JMC, `-XX:StartFlightRecording` in `JAVA_TOOL_OPTIONS`) puts them into this one's
+ * dump. The connector's settings reach a server through them, and a recording is something a developer hands to others.
  *
  * Every method may be called from any thread: they take this object's lock. The sampler is a Truffle instrument
  * ([JsSampler]) that the engine creates when it is first asked for, so a runtime that never profiles never loads it.
@@ -92,25 +95,41 @@ class Profiler internal constructor(private val engine: Engine, private val revi
     @Synchronized
     fun snapshot(): Path {
         val running = checkNotNull(recording) { "No recording runs: start one, or start the server with MINEKUBE_PROFILE=ring" }
-        val file = Files.createTempFile("minekube-", ".jfr")
-        running.dump(file)
-        return file
+        return dump(running)
     }
 
     /** Writes what the recording holds to a new file, which the caller deletes, and stops it. */
     @Synchronized
     fun stopRecording(): Path {
         val running = checkNotNull(recording) { "No recording runs" }
-        val file = Files.createTempFile("minekube-", ".jfr")
         try {
-            running.dump(file)
+            return dump(running)
         } finally {
             running.stop()
             running.close()
             recording = null
             recordingState = null
         }
-        return file
+    }
+
+    /**
+     * Writes what [recording] holds to a new file, without the [scrubbed] events whoever asked for them: the recording
+     * is dumped to a file of its own first, and the events that stay are written again to the file returned. Neither
+     * file outlives a failure.
+     */
+    private fun dump(recording: Recording): Path {
+        val raw = Files.createTempFile("minekube-raw-", ".jfr")
+        val file = Files.createTempFile("minekube-", ".jfr")
+        try {
+            recording.dump(raw)
+            RecordingFile(raw).use { it.write(file) { event -> event.eventType.name !in scrubbed } }
+            return file
+        } catch (failure: Throwable) {
+            Files.deleteIfExists(file)
+            throw failure
+        } finally {
+            Files.deleteIfExists(raw)
+        }
     }
 
     /** Starts the sampler, which takes a sample of the JS stacks every [periodMillis]. Fails when it runs. */
@@ -161,13 +180,18 @@ class Profiler internal constructor(private val engine: Engine, private val revi
         /**
          * The JFR events that carry what a server was started with: environment variables (where a connector's token
          * and settings may be), system properties and the command line (`jdk.JVMInformation` has its arguments), and
-         * the other processes of the machine. Off in every recording the runtime makes.
+         * the other processes of the machine, with the command lines of the ones this JVM starts (`jdk.ProcessStart`)
+         * and the option strings of agents (`jdk.JavaAgent`, `jdk.NativeAgent`). Off in every recording the runtime
+         * makes, and left out of every file it writes.
          */
-        val scrubbed: List<String> = listOf(
+        val scrubbed: Set<String> = linkedSetOf(
             "jdk.InitialEnvironmentVariable",
             "jdk.InitialSystemProperty",
             "jdk.JVMInformation",
             "jdk.SystemProcess",
+            "jdk.ProcessStart",
+            "jdk.JavaAgent",
+            "jdk.NativeAgent",
         )
 
         // The period hook of BundleCallStatsEvent goes in once per JVM.
@@ -182,9 +206,12 @@ class Profiler internal constructor(private val engine: Engine, private val revi
             val asked = System.getenv("MINEKUBE_PROFILE")
             when {
                 asked == null || asked.isEmpty() -> {}
-                asked == "ring" -> {
+                asked == "ring" -> try {
                     val state = profiler.startRecording(boot = true)
                     log("Recording the last ${state.maxAge.toMinutes()} minutes (MINEKUBE_PROFILE=ring), up to ${state.maxSize / 1024 / 1024} MB")
+                } catch (failure: Exception) {
+                    // A profile is no reason for a server not to start: JFR may be off in this JVM, or its repository unwritable.
+                    log("MINEKUBE_PROFILE=ring: no recording started: ${failure.message}")
                 }
                 else -> log("MINEKUBE_PROFILE=$asked is not known: use ring, or leave it out")
             }
