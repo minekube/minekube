@@ -740,6 +740,14 @@ export class Network extends Cloudflare.DurableObject<Network>()(
       const bundlesFor = (current: Effect.Success<typeof assigned>, instance: Instance, platform: string) =>
         Revisions.desired(current.assignments, current.revisions, instance.labels, platform);
 
+      /** Whether anything of the network is stored or marked (`Membership.taken`), besides its owner. */
+      const takenWithoutOwner = Effect.gen(function* () {
+        for (const prefix of Membership.taken) {
+          if ((yield* storage.list({ prefix, limit: 1 })).size > 0) return true;
+        }
+        return false;
+      });
+
       const hostRecords = Effect.map(storage.list<Managed.HostRecord>({ prefix: "host:" }), (records) =>
         Array.map([...records], ([key, record]) => [String.slice(key, "host:".length), record] as const));
 
@@ -1822,6 +1830,18 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         owner: () => storage.get<Player>("owner"),
 
         /**
+         * Who has the network: the account that owns it (`Owned`); none, though it is taken (`Reserved`: from before
+         * accounts, or marked by an admin, `use`); or nobody (`Free`), which `create` gives the first account that asks.
+         * Only for the words of a refusal. New: the Worker calls it one deploy later (`apps/api/AGENTS.md`).
+         */
+        claim: () =>
+          Effect.gen(function* () {
+            const owner = yield* storage.get<Player>("owner");
+            if (owner !== undefined) return { _tag: "Owned" as const, owner };
+            return (yield* takenWithoutOwner) ? { _tag: "Reserved" as const } : { _tag: "Free" as const };
+          }),
+
+        /**
          * Marks a network an admin invites servers into, so no account takes it (`create`) while nothing else of it is
          * stored yet.
          */
@@ -1835,9 +1855,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           Effect.gen(function* () {
             const owner = yield* storage.get<Player>("owner");
             if (owner !== undefined) return false;
-            for (const prefix of Membership.taken) {
-              if ((yield* storage.list({ prefix, limit: 1 })).size > 0) return false;
-            }
+            if (yield* takenWithoutOwner) return false;
             yield* storage.put("owner", player);
             return true;
           }),
