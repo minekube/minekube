@@ -87,7 +87,7 @@ export const profilerPromises = <E1, R1, E2, R2>({ id, install, revision }: {
     expect(String.slice(0, 3)(text(snapshot.bytes))).toBe("FLR");
     // No token, and no environment variable of the server (JFR's own settings would carry them).
     expect(text(snapshot.bytes)).not.toContain(snapshot.token);
-    expect(text(snapshot.bytes)).not.toContain("MINEKUBE_CONTROL_TOKEN");
+    expect(text(snapshot.bytes)).not.toContain("MINEKUBE_CONTROL_TOKEN_FILE");
     expect(text(snapshot.bytes)).not.toContain("MINEKUBE_HOME");
     // Left as it was found: a ring the server started stays.
     if (before.recording === null) {

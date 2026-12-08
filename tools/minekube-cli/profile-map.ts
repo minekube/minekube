@@ -2,10 +2,11 @@
  * What `mk profile fetch` does with a `js.cpuprofile`: the runtime's frames are the bundle's file and the line and
  * column in it (`hub.js` 26447:11), which say nothing of the code the developer wrote. The source map the build wrote
  * beside the bundle (`profile.sourcemap`) maps each frame to the TypeScript, for the revision of the bundle the frames
- * are of: a map of another revision would name the wrong lines, so it is used only for the revision it belongs to.
+ * are of: a map of another revision would name the wrong lines, so it is used only for the revision it belongs to, and a
+ * frame is mapped with the map of its own script's revision, since a swap during the profile leaves frames of the old one.
  */
 import { eachMapping, originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
-import { Array, Effect, FileSystem, Option, Order, Path, Record, Schema, String } from "effect";
+import { Array, Effect, FileSystem, Option, Order, Path, Schema, String } from "effect";
 import { Digest } from "effect/crypto";
 
 const CallFrame = Schema.Struct({
@@ -30,7 +31,13 @@ export const CpuProfile = Schema.Struct({
   endTime: Schema.Finite,
   samples: Schema.Array(Schema.Int),
   timeDeltas: Schema.Array(Schema.Finite),
-  minekube: Schema.Struct({ periodMillis: Schema.Int, bundles: Schema.Record(Schema.String, Schema.String) }),
+  minekube: Schema.Struct({
+    periodMillis: Schema.Int,
+    /** The revision each bundle ran when the profile was taken. */
+    bundles: Schema.Record(Schema.String, Schema.String),
+    /** The bundle and revision each script (`scriptId` of a frame) is of: a swap during the profile leaves frames of several revisions of one file. */
+    scripts: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ bundle: Schema.String, revision: Schema.String }))),
+  }),
 });
 export type CpuProfile = typeof CpuProfile.Type;
 
@@ -80,22 +87,36 @@ const firstOnLines = (map: TraceMap) => {
   return first;
 };
 
+/** The bundle and revision the frame `frame` is of: its script's, else the revision its file's bundle ran when the profile was taken. */
+const scriptOf = (profile: CpuProfile, frame: { readonly scriptId: string; readonly url: string }) => {
+  const script = profile.minekube.scripts?.[frame.scriptId];
+  if (script !== undefined) return Option.some(script);
+  const bundle = String.endsWith(".js")(frame.url) ? String.slice(0, -3)(frame.url) : undefined;
+  const revision = bundle === undefined ? undefined : profile.minekube.bundles[bundle];
+  return bundle === undefined || revision === undefined ? Option.none() : Option.some({ bundle, revision });
+};
+
 /**
- * `profile` with the frames of each bundle whose map is in `root` mapped to the sources: their file, line and column,
- * and the name the source gives the function where the frame's own is anonymous. Frames of a bundle without a map for
- * its revision stay as they are, and `unmapped` says why.
+ * `profile` with each frame mapped to the sources by the map of the revision of its own script: their file, line and
+ * column, and the name the source gives the function where the frame's own is anonymous. Frames of a revision without a
+ * map in `root` (an older one, which a swap replaced, or a build without maps) stay as they are, and `unmapped` names
+ * the bundle and revision and says why.
  */
 export const mapProfile = Effect.fn("mapProfile")(function* (profile: CpuProfile, root: string) {
   const path = yield* Path.Path;
-  const bundles = profile.minekube.bundles;
   const unmapped: Array<Unmapped> = [];
   const maps = new Map<string, { readonly map: TraceMap; readonly file: string; readonly firsts: () => ReturnType<typeof firstOnLines> }>();
-  for (const [bundle, revision] of Record.toEntries(bundles)) {
+  const keyOf = (script: { readonly bundle: string; readonly revision: string }) => `${script.bundle}@${script.revision}`;
+  const scripts = Array.dedupeWith(
+    Array.getSomes(Array.map(profile.nodes, (node) => scriptOf(profile, node.callFrame))),
+    (a, b) => keyOf(a) === keyOf(b),
+  );
+  for (const { bundle, revision } of scripts) {
     const found = yield* mapOf(root, bundle, revision);
     if (found._tag === "Map") {
       const map = new TraceMap(found.text);
       let firsts: ReturnType<typeof firstOnLines> | undefined;
-      maps.set(`${bundle}.js`, { map, file: found.file, firsts: () => (firsts ??= firstOnLines(map)) });
+      maps.set(keyOf({ bundle, revision }), { map, file: found.file, firsts: () => (firsts ??= firstOnLines(map)) });
     } else if (found._tag === "NoMap") {
       unmapped.push({ bundle, revision, reason: `${found.directory}/${bundle}.js.map is missing: build with profile.sourcemap on (the default)` });
     } else {
@@ -109,11 +130,11 @@ export const mapProfile = Effect.fn("mapProfile")(function* (profile: CpuProfile
     }
   }
   const nodes = Array.map(profile.nodes, (node) => {
-    const known = maps.get(node.callFrame.url);
-    if (known === undefined || node.callFrame.lineNumber < 0) return node;
+    const known = Option.flatMapNullishOr(scriptOf(profile, node.callFrame), (script) => maps.get(keyOf(script)));
+    if (Option.isNone(known) || node.callFrame.lineNumber < 0) return node;
     const line = node.callFrame.lineNumber + 1;
-    const exact = originalPositionFor(known.map, { line, column: Math.max(node.callFrame.columnNumber, 0) });
-    const original = exact.source === null ? Option.fromNullishOr(known.firsts().get(line)) : Option.some({ source: exact.source, line: exact.line, column: exact.column, name: exact.name });
+    const exact = originalPositionFor(known.value.map, { line, column: Math.max(node.callFrame.columnNumber, 0) });
+    const original = exact.source === null ? Option.fromNullishOr(known.value.firsts().get(line)) : Option.some({ source: exact.source, line: exact.line, column: exact.column, name: exact.name });
     if (Option.isNone(original)) return node;
     const { source, line: originalLine, column: originalColumn, name } = original.value;
     const anonymous = node.callFrame.functionName === "" || node.callFrame.functionName === "(anonymous)";
@@ -122,7 +143,7 @@ export const mapProfile = Effect.fn("mapProfile")(function* (profile: CpuProfile
       callFrame: {
         ...node.callFrame,
         functionName: anonymous && name !== null ? name : node.callFrame.functionName,
-        url: `file://${path.resolve(path.dirname(known.file), source)}`,
+        url: `file://${path.resolve(path.dirname(known.value.file), source)}`,
         lineNumber: originalLine - 1,
         columnNumber: originalColumn,
       },

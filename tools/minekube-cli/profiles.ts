@@ -69,10 +69,16 @@ export const status: Effect.Effect<ProfileStatus, NoDevServer | ProfilerRefused,
 
 export const start = Effect.fn("startProfile")(function* (options: StartProfile) {
   const before = yield* status;
-  if (options.jfr !== false && before.recording === null) {
+  const startsRecording = options.jfr !== false && before.recording === null;
+  if (startsRecording) {
     yield* ask("POST", `/profile/recording?settings=${options.settings ?? "default"}`);
   }
-  if (options.js !== false) yield* ask("POST", `/profile/sampler?period=${options.periodMillis ?? 10}`);
+  if (options.js !== false) {
+    // A sampler that runs already refuses: the recording this call started is not left running for nothing.
+    yield* ask("POST", `/profile/sampler?period=${options.periodMillis ?? 10}`).pipe(
+      Effect.tapError(() => (startsRecording ? Effect.ignore(ask("DELETE", "/profile/recording")) : Effect.void)),
+    );
+  }
   return yield* status;
 });
 
@@ -83,24 +89,25 @@ const BundlesFile = Schema.fromJsonString(Schema.Struct({ bundles: Schema.Record
 const encodeBundles = Schema.encodeEffect(BundlesFile);
 const decodeBundles = Schema.decodeUnknownEffect(BundlesFile);
 
-type Files = ReadonlyArray<readonly [name: typeof ProfileFileName.Type, content: Uint8Array]>;
-
-/** Saves `files` and the revisions they are of as a new profile. */
-const save = Effect.fn("saveProfile")(function* (files: Files, bundles: ProfileStatus["bundles"]) {
+/**
+ * A new profile with the revisions its files are of: its directory is made and `bundles.json` written, and each file
+ * is saved as it arrives (`put`), so one that fails to come leaves the ones before it saved.
+ */
+const create = Effect.fn("createProfile")(function* (bundles: ProfileStatus["bundles"]) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const server = yield* DevServer;
   const now = yield* Clock.currentTimeMillis;
   // The second is the id; two in a second get a number.
-  const taken = yield* fs.readDirectory(server.profiles).pipe(Effect.orElseSucceed(() => [] as Array<string>));
+  const taken = yield* fs.readDirectory(server.profiles).pipe(Effect.orElseSucceed(() => Array.empty<string>()));
   const base = idAt(now);
   const id = Array.contains(taken, base) ? `${base}-${Array.length(Array.filter(taken, String.startsWith(base))) }` : base;
   const directory = path.join(server.profiles, id);
   yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.orDie);
   const bundlesJson = yield* encodeBundles({ bundles }).pipe(Effect.orDie);
-  const all: Files = [...files, ["bundles.json", new TextEncoder().encode(bundlesJson)]];
-  yield* Effect.forEach(all, ([name, content]) => fs.writeFile(path.join(directory, name), content), { concurrency: 1, discard: true }).pipe(Effect.orDie);
-  return yield* Effect.orDie(describe(id));
+  yield* fs.writeFileString(path.join(directory, "bundles.json"), bundlesJson).pipe(Effect.orDie);
+  const put = (name: typeof ProfileFileName.Type, content: Uint8Array) => Effect.orDie(fs.writeFile(path.join(directory, name), content));
+  return { id, put };
 });
 
 const known = Schema.is(ProfileFileName);
@@ -128,7 +135,7 @@ export const describe = Effect.fn("describeProfile")(function* (id: string) {
 export const list = Effect.fn("listProfiles")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const server = yield* DevServer;
-  const ids = yield* fs.readDirectory(server.profiles).pipe(Effect.orElseSucceed(() => [] as Array<string>));
+  const ids = yield* fs.readDirectory(server.profiles).pipe(Effect.orElseSucceed(() => Array.empty<string>()));
   const profiles = yield* Effect.forEach(Array.filter(ids, Schema.is(ProfileId)), (id) => Effect.option(describe(id)), { concurrency: 1 });
   return Array.sort(Array.getSomes(profiles), Order.flip(Order.mapInput(Order.String, (profile: SavedProfile) => profile.id)));
 });
@@ -144,21 +151,22 @@ export const file = Effect.fn("profileFile")(function* (id: string, name: typeof
 
 /**
  * Ends the profile that runs and keeps what it gathered: the sampler stops and gives its `.cpuprofile`; the recording
- * is written whole, and stopped unless the server started it as its ring.
+ * is written whole, and stopped unless the server started it as its ring. Each file is saved as it arrives: the
+ * sampler's samples are gone from the server once it answered, so a recording that then fails leaves them saved.
  */
 export const stop = Effect.fn("stopProfile")(function* () {
   const current = yield* status;
   if (current.recording === null && current.sampler === null) return yield* ProfilerRefused.make({ reason: "Nothing is profiling: start it with mk profile start" });
-  const files: Array<readonly [typeof ProfileFileName.Type, Uint8Array]> = [];
+  const saving = yield* create(current.bundles);
   if (current.sampler !== null) {
     const js = yield* ask("DELETE", "/profile/sampler");
-    files.push(["js.cpuprofile", js]);
+    yield* saving.put("js.cpuprofile", js);
   }
   if (current.recording !== null) {
     const jfr = yield* (current.recording.boot ? ask("POST", "/profile/recording/snapshot") : ask("DELETE", "/profile/recording"));
-    files.push(["recording.jfr", jfr]);
+    yield* saving.put("recording.jfr", jfr);
   }
-  return yield* save(files, current.bundles);
+  return yield* Effect.orDie(describe(saving.id));
 });
 
 /** Saves what the recording holds, its last minutes, and what the sampler has so far; both go on. */
@@ -167,14 +175,14 @@ export const snapshot = Effect.fn("snapshotProfile")(function* () {
   if (current.recording === null && current.sampler === null) {
     return yield* ProfilerRefused.make({ reason: "Nothing is recording: start the server with mk server --profile (or profile.ring in vite.config.ts), or run mk profile start" });
   }
-  const files: Array<readonly [typeof ProfileFileName.Type, Uint8Array]> = [];
+  const saving = yield* create(current.bundles);
   if (current.sampler !== null) {
     const js = yield* ask("POST", "/profile/sampler/snapshot");
-    files.push(["js.cpuprofile", js]);
+    yield* saving.put("js.cpuprofile", js);
   }
   if (current.recording !== null) {
     const jfr = yield* ask("POST", "/profile/recording/snapshot");
-    files.push(["recording.jfr", jfr]);
+    yield* saving.put("recording.jfr", jfr);
   }
-  return yield* save(files, current.bundles);
+  return yield* Effect.orDie(describe(saving.id));
 });

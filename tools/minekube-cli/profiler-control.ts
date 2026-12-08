@@ -1,6 +1,6 @@
 /**
  * What a dev server needs for the daemon of its slot to profile it (`mk profile`): a port on 127.0.0.1 and a token for
- * the runtime's profiler endpoint (`Control` in runtime-core), which the server reads from its environment, and the
+ * the runtime's profiler endpoint (`Control` in runtime-core): the port and the path of the token's file in the server's environment, and the
  * ring recording from its start when the project asks for it. A new token for each start, in `control-token` in the
  * slot's `profiles` directory (mode 600), where the daemon reads it for each request: only this user's processes
  * hold it, and the server's own, which got it by environment.
@@ -29,5 +29,6 @@ export const controlEnvironment = Effect.fn("controlEnvironment")(function* ({ r
   const token = Base64Url.encode(bytes);
   yield* fs.makeDirectory(path.resolve(profiles), { recursive: true });
   yield* writeSecret(controlTokenFile(profiles), token);
-  return { MINEKUBE_CONTROL_PORT: `${addresses.control}`, MINEKUBE_CONTROL_TOKEN: token, MINEKUBE_PROFILE: ring ? "ring" : "" };
+  // The file's path, not the token: an environment shows in `ps` and in a crash report, as the login token's does not.
+  return { MINEKUBE_CONTROL_PORT: `${addresses.control}`, MINEKUBE_CONTROL_TOKEN_FILE: path.resolve(controlTokenFile(profiles)), MINEKUBE_PROFILE: ring ? "ring" : "" };
 });

@@ -19,6 +19,8 @@ interface Runtime {
   /** The token it expects. */
   token: string;
   bundles: Record<string, string>;
+  /** Routes (`METHOD path`) that answer 500. */
+  failing: Array<string>;
 }
 
 const encodeStatus = (value: ProfileStatus) => Effect.runSync(Schema.encodeEffect(Schema.fromJsonString(ProfileStatus))(value));
@@ -46,6 +48,7 @@ const fakeRuntime = (runtime: Runtime) =>
           runtime.requests.push(`${request.method} ${url.pathname}`);
           if (request.headers.get("authorization") !== `Bearer ${runtime.token}`) return new Response("The token is missing or wrong.", { status: 401 });
           const route = `${request.method} ${url.pathname}`;
+          if (runtime.failing.includes(route)) return new Response("It broke", { status: 500 });
           switch (route) {
             case "GET /profile": return new Response(status(runtime));
             case "POST /profile/recording":
@@ -84,7 +87,7 @@ const run = <A, E>(
   Effect.runPromise(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const root = yield* fs.makeTempDirectoryScoped();
-    const runtime: Runtime = { recording: null, sampler: null, requests: [], token, bundles: { game: "abc12345" }, ...options.runtime };
+    const runtime: Runtime = { recording: null, sampler: null, requests: [], token, bundles: { game: "abc12345" }, failing: [], ...options.runtime };
     const server = options.runtime === undefined ? undefined : yield* fakeRuntime(runtime);
     const devServer = Layer.succeed(DevServer, DevServer.of({
       control: Effect.succeed(server === undefined ? Option.none() : Option.some({ url: `http://127.0.0.1:${server.port}`, token: Redacted.make(token) })),
@@ -112,6 +115,28 @@ describe("the daemon's profiler", () => {
         expect(guessed._tag).toBe("ProfileNeedsSecret");
         const listed = yield* without.profiles.list().pipe(Effect.flip);
         expect(listed._tag).toBe("ProfileNeedsSecret");
+      })));
+
+  test("a stop whose recording fails keeps the sampler's samples, which the server dropped", () =>
+    run({ runtime: { recording: { configuration: "default", boot: false }, sampler: { periodMillis: 10 }, failing: ["DELETE /profile/recording"] } }, (api, runtime) =>
+      Effect.gen(function* () {
+        const failed = yield* api.profiles.stop().pipe(Effect.flip);
+        expect(failed._tag).toBe("ProfilerRefused");
+        expect(runtime.sampler).toBeNull();
+        const [saved] = yield* api.profiles.list();
+        expect(Array.map(saved?.files ?? [], ({ name }) => name)).toEqual(["bundles.json", "js.cpuprofile"]);
+      })));
+
+  test("a start whose sampler is refused does not leave the recording it started", () =>
+    run({ runtime: { sampler: { periodMillis: 10 } } }, (api, runtime) =>
+      Effect.gen(function* () {
+        const refused = yield* api.profiles.start({ payload: {} }).pipe(Effect.flip);
+        expect(refused._tag).toBe("ProfilerRefused");
+        expect(runtime.recording).toBeNull();
+        // A recording that ran before is not this call's to stop.
+        runtime.recording = { configuration: "default", boot: true };
+        yield* api.profiles.start({ payload: {} }).pipe(Effect.flip);
+        expect(runtime.recording).not.toBeNull();
       })));
 
   test("says there is no dev server where the runtime never wrote a token", () =>

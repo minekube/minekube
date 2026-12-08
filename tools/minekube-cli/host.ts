@@ -41,7 +41,7 @@ import * as Operator from "./operator.ts";
 import { download, jarName, resolve } from "./platforms.ts";
 import { irohRelayOf, listening, slotRelay } from "./relay.ts";
 import { localPort, localServer, nativeAccess, prepareMinestom, runtimeData, setLine } from "./server.ts";
-import { offlineUuid, productionEnvironment } from "./development.ts";
+import { noProfiler, offlineUuid, productionEnvironment } from "./development.ts";
 import { paperJars } from "./types.ts";
 import { killedStarting, readiness, stopped, stopOverStdin } from "./stop.ts";
 import { linkDirectory, pointsAt } from "./links.ts";
@@ -136,7 +136,7 @@ export const granted = ({ spec, ...host }: { readonly spec: AssignedSpec; readon
     ...(wanted.loginServer === true && trusted && Option.isNone(grant.loginApi) ? ["development.loginServer: only the API on this machine, whose tokens mk makes, has its dev server as login server"] : []),
   ];
   return {
-    environment: { MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: Array.join(ops, ","), MINEKUBE_API: "", MINEKUBE_LOGIN_TOKEN: "" },
+    environment: { MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: Array.join(ops, ","), ...noProfiler, MINEKUBE_API: "", MINEKUBE_LOGIN_TOKEN: "" },
     console: wanted.console === true,
     motd: Option.some(grant.motd),
     loginApi: login,

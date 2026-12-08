@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { Clock, ConfigProvider, Effect, FileSystem, Option, Path, String } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 import { save } from "./account.ts";
-import { developmentEnvironment, developmentOf, motdOf, offlineUuid, productionEnvironment, projectMotd } from "./development.ts";
+import { developmentEnvironment, developmentOf, motdOf, noProfiler, offlineUuid, productionEnvironment, projectMotd } from "./development.ts";
 
 const alex = { id: "36532b5e-c442-4dbb-a24c-c7e55d0f979a", name: "Alex" };
 const api = "http://localhost:4776";
@@ -30,7 +30,7 @@ describe("a development instance's environment", () => {
 
   test("without a session it is a development instance that makes nobody an operator", () =>
     withHome({}, Effect.map(developmentEnvironment(api, local), (environment) => {
-      expect(environment).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "" });
+      expect(environment).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "", ...noProfiler });
     })));
 
   test("the account mk is logged in as becomes an operator, by the UUID it has on that server", () =>
@@ -42,9 +42,9 @@ describe("a development instance's environment", () => {
         const offline = yield* developmentEnvironment(api, local);
         // Another API's session is not this one's.
         const elsewhere = yield* developmentEnvironment("http://localhost:4876", published);
-        expect(online).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: alex.id });
-        expect(offline).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: offlineUuid("Alex") });
-        expect(elsewhere).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "" });
+        expect(online).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: alex.id, ...noProfiler });
+        expect(offline).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: offlineUuid("Alex"), ...noProfiler });
+        expect(elsewhere).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "", ...noProfiler });
       })));
 
   test("an offline-mode server others reach makes nobody an operator: anyone could take the name", () =>
@@ -55,9 +55,9 @@ describe("a development instance's environment", () => {
         const everywhere = yield* developmentEnvironment(api, { onlineMode: false, host: "" });
         const lan = yield* developmentEnvironment(api, { onlineMode: false, host: "192.168.1.20" });
         const loopback = yield* developmentEnvironment(api, { onlineMode: false, host: "localhost" });
-        expect(everywhere).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "" });
-        expect(lan).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "" });
-        expect(loopback).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: offlineUuid("Alex") });
+        expect(everywhere).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "", ...noProfiler });
+        expect(lan).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "", ...noProfiler });
+        expect(loopback).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: offlineUuid("Alex"), ...noProfiler });
       })));
 
   test("an ended session makes nobody an operator", () =>
@@ -66,7 +66,7 @@ describe("a development instance's environment", () => {
         const now = yield* Clock.currentTimeMillis;
         yield* save(api, { account: alex, access: "mka", accessExpiresAt: now - 60_000, refresh: "mkr", expiresAt: now - 1 });
         const environment = yield* developmentEnvironment(api, published);
-        expect(environment).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "" });
+        expect(environment).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "", ...noProfiler });
       })));
 
   test("MINEKUBE_DEV=0 runs the server as production does", () =>

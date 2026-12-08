@@ -58,6 +58,29 @@ describe("mapping a profile to the sources", () => {
       expect(Array.map(top, ({ name, where, samples }) => [name, where, samples])).toEqual([["hotLoop", "src/game.ts:10", 7], ["(anonymous)", "src/loop.ts:4", 2], ["parseInt", null, 1]]);
     })));
 
+  test("maps the frames of each revision with its own, and the revisions a swap replaced stay as they are, named", () =>
+    run(Effect.gen(function* () {
+      const current = yield* revisionOf(bundle);
+      const root = yield* project(undefined);
+      const base = profileOf(current);
+      // Two scripts of one file: the old revision's frames (script 7) and the running one's (script 1).
+      const old: CpuProfile = {
+        ...base,
+        nodes: [
+          ...base.nodes,
+          { id: 5, callFrame: { functionName: "hotLoop", scriptId: "7", url: "game.js", lineNumber: 0, columnNumber: 9 }, hitCount: 4, children: [] },
+        ],
+        minekube: { ...base.minekube, scripts: { "1": { bundle: "game", revision: current }, "7": { bundle: "game", revision: "00000000" } } },
+      };
+      const { profile, unmapped } = yield* mapProfile(old, root);
+      expect(profile.nodes[1]?.callFrame.url).toBe(`file://${root}/src/game.ts`);
+      const stale = profile.nodes[4];
+      expect(stale?.callFrame.url).toBe("game.js");
+      expect(stale?.callFrame.lineNumber).toBe(0);
+      expect(Array.map(unmapped, ({ bundle: name, revision }) => `${name}@${revision}`)).toEqual(["game@00000000"]);
+      expect(unmapped[0]?.reason).toContain("its frames are of revision 00000000");
+    })));
+
   test("never maps frames of one revision with the map of another", () =>
     run(Effect.gen(function* () {
       const root = yield* project(undefined);
