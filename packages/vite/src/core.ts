@@ -116,7 +116,13 @@ export type Mode = "production" | "development";
 /** The mode Vite builds in, from its `mode`: anything but `production` builds as development. */
 export const modeOf = (mode: string): Mode => (mode === "production" ? "production" : "development");
 
-export const environment = ({ name, root, mode }: { readonly name: string; readonly root: string; readonly mode: Mode }): EnvironmentOptions => ({
+export const environment = ({ name, root, mode, sourcemap }: {
+  readonly name: string;
+  readonly root: string;
+  readonly mode: Mode;
+  /** Whether the build writes `<name>.js.map` beside the bundle (`profile.sourcemap`), which `mk profile` maps a profile's frames back to the sources with. */
+  readonly sourcemap: boolean;
+}): EnvironmentOptions => ({
   consumer: "server",
   keepProcessEnv: false,
   // The mode, not NODE_ENV, picks the `production` or `development` exports: Vite derives that from NODE_ENV, which
@@ -126,7 +132,8 @@ export const environment = ({ name, root, mode }: { readonly name: string; reado
   build: {
     target: "esnext",
     minify: false,
-    sourcemap: false,
+    // "hidden" writes the map without the `//# sourceMappingURL` comment, so the bundle's bytes, and so its revision, are the same with or without it.
+    sourcemap: sourcemap ? "hidden" : false,
     // The plugin empties the output once for all bundles, which share it.
     emptyOutDir: false,
     copyPublicDir: false,
@@ -153,7 +160,7 @@ export const projectRoot = (root: string | undefined) => runSync(Effect.gen(func
  */
 export const buildConfig = ({ config, root, mode }: { readonly config: Config; readonly root: string; readonly mode: Mode }): UserConfig => ({
   builder: {},
-  environments: Record.fromEntries(Array.map(Record.keys(config.bundles), (name) => [environmentName(name), environment({ name, root, mode })] as const)),
+  environments: Record.fromEntries(Array.map(Record.keys(config.bundles), (name) => [environmentName(name), environment({ name, root, mode, sourcemap: config.profile?.sourcemap ?? true })] as const)),
 });
 
 /**
@@ -240,7 +247,7 @@ export const bundle = Effect.fn("bundle")(function* (options: BundleOptions) {
     logLevel: "warn",
     plugins: [entries({ [name]: { platform: "paper", entry: options.entry, prelude: options.prelude } })],
     builder: {},
-    environments: { [name]: environment({ name, root: options.root, mode: "production" }) },
+    environments: { [name]: environment({ name, root: options.root, mode: "production", sourcemap: false }) },
     build: { write: false },
   }));
   const built = builder.environments[name];

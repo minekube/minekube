@@ -273,6 +273,23 @@ export const NetworkConfig = Schema.Struct({
   routes: Schema.optionalKey(Routes),
 }).annotate({ identifier: "Network" });
 
+/** How the project profiles its bundles (`mk profile`). */
+export const Profile = Schema.Struct({
+  /**
+   * Whether builds write a source map beside each bundle (`<name>.js.map`, in `dist/` and `.minekube/dev/`), which
+   * `mk profile fetch` maps the frames of a profile back to the project's TypeScript with. The map is hidden: the
+   * bundle has no `sourceMappingURL` comment, so its bytes and revision are the same with or without it, and
+   * `mk deploy` uploads the bundle only. True by default.
+   */
+  sourcemap: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Whether the dev server (`mk server`, `mk dev`) records from its start: a JFR ring of the last minutes, which
+   * `mk profile snapshot` saves, as `mk server --profile` does. Off by default: the recording costs a little, and
+   * `mk profile start` starts one at any time.
+   */
+  ring: Schema.optionalKey(Schema.Boolean),
+}).annotate({ identifier: "Profile" });
+
 export const Config = Schema.Struct({
   /** Required: the bundles the project builds, by name. The name is the file a server runs, `<name>.js`. */
   bundles: Bundles,
@@ -291,6 +308,7 @@ export const Config = Schema.Struct({
    */
   api: Schema.optionalKey(ApiUrl),
   dev: Schema.optionalKey(Dev),
+  profile: Schema.optionalKey(Profile),
   network: Schema.optionalKey(NetworkConfig),
   /**
    * The network's fixed instances by name, which `mk deploy` and `mk dev` ensure: created stopped, they wake when a
