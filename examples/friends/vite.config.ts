@@ -4,7 +4,8 @@ import { defineConfig, loadEnv } from "vite";
 
 // One Vite project, two plugins: Cloudflare's builds and runs the friends Worker (worker/), Minekube's the lobby
 // bundle (src/). `vite dev` runs the Worker in workerd and installs the bundle on the dev server on every save;
-// `vite build` builds both into dist/.
+// `vite build` builds both into dist/. Everything about both is here: there is no wrangler file, and the
+// `dist/friends/wrangler.json` the build writes is what `wrangler deploy` deploys.
 const project = {
   bundles: { friends: { platform: "paper", entry: "src/game.ts" } },
   paper: { version: "26.3" },
@@ -30,8 +31,19 @@ export default defineConfig(({ mode }) => {
     // The bundle reads FRIENDS_BACKEND as import.meta.env.FRIENDS_BACKEND, to connect to the Worker there.
     envPrefix: "FRIENDS_",
     plugins: [
-      // The Worker trusts the network's issuer, at the Minekube API the project uses, and its own URL as the audience.
-      cloudflare({ config: { vars: { ISSUER: issuer(project, { network, mode }), AUDIENCE: backend } } }),
+      cloudflare({
+        config: {
+          name: "friends",
+          main: "worker/index.ts",
+          compatibility_date: "2026-11-01",
+          // The Worker trusts the network's issuer, at the Minekube API the project uses, and its own URL as the
+          // audience.
+          vars: { ISSUER: issuer(project, { network, mode }), AUDIENCE: backend },
+          // One Durable Object holds the friends; its storage is SQLite, as every new class's should be.
+          durable_objects: { bindings: [{ name: "FRIENDS", class_name: "FriendsObject" }] },
+          migrations: [{ tag: "v1", new_sqlite_classes: ["FriendsObject"] }],
+        },
+      }),
       minekube(project),
     ],
   };

@@ -102,7 +102,7 @@ The [friends example](/games/examples/friends) does both: a lobby bundle that co
 
 The signature proves which server made the token, and the key set proves the server is in the network now. The labels are the server's own claim: its connector writes them into the token, so a server with a changed connector can claim any labels, also those an invite or trust rule gives (`minekube.com/region` is not in the token, since only the registry knows it). Use them to show a server or as a hint where to route it, never to decide what it may do.
 
-Decide what a server may do by its instance ID, the `sub` the backend just verified. Keep the IDs of the servers that may do more in the backend's configuration, such as a Worker variable:
+Decide what a server may do by its instance ID, the `sub` the backend just verified. Keep the IDs of the servers that may do more in the backend's configuration, such as a Worker variable in `cloudflare({ config: { vars } })` in `vite.config.ts`:
 
 ```ts
 // ADMINS: the instance IDs of the servers that may moderate, comma-separated. A server's ID is the `sub` of its

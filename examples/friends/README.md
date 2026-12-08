@@ -13,8 +13,7 @@ The Worker knows which server calls it from the server's [instance token](https:
 | `worker/index.ts` | The Worker: checks the token, hands the connection to the Durable Object |
 | `worker/Caller.ts` | Verifies an instance token with [jose](https://github.com/panva/jose) |
 | `worker/Friends.ts` | The backend in the Durable Object: friendships in its storage, who is online in memory |
-| `vite.config.ts` | `cloudflare()` and `minekube()` side by side |
-| `wrangler.jsonc` | The Worker and its Durable Object |
+| `vite.config.ts` | `cloudflare()` and `minekube()` side by side: the Worker, its Durable Object and its variables in `cloudflare({ config })`, the bundle in `minekube()`. There is no wrangler file. |
 
 ## Run it on your machine
 
@@ -59,7 +58,7 @@ The Worker runs on your account; Minekube has no part in it. The Worker fetches 
 3. **Build and deploy the Worker** with your own Cloudflare login:
 
    ```sh
-   bun run build                # vite build: dist/friends.js, dist/minekube.json, dist/friends/ for Wrangler
+   bun run build                # vite build: dist/friends.js, dist/minekube.json, dist/friends/ with the wrangler.json it wrote
    bunx wrangler login
    bunx wrangler deploy         # deploys dist/friends/, the Worker with its Durable Object
    ```

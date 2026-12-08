@@ -39,7 +39,7 @@ What developers see is the public [`minekube-games` skill](../../../tools/mineku
 | `infra` | every deployment, in Alchemy: the API, relays, hubs and Cloud Games per stage, the cluster's gVisor, the website, the web tools |
 | `tools/minekube-cli` | `mk`, its project template with the public skill, and the distribution (`release.ts`); its [README](../../../tools/minekube-cli/README.md) covers every command |
 | `tools/java-protocol-codegen` | a prototype: Rust protocol code from Mojang's server JAR |
-| `examples/*` | reference games, a proxy bundle (`lobby`) and a backend (`friends`), written as a developer would |
+| `examples/*` | reference games, a proxy bundle (`lobby`) and a backend (`friends`, its Worker configured in `vite.config.ts` through `cloudflare({ config })`, no wrangler file), written as a developer would |
 | `docs/` | design decisions, in German: `runtime.md`, `network.md`, `connector.md`, `cloud-games.md`, `projects.md`, `backends.md`, `live-view.md`, `craftless.md`, `philosophy.md`, `minekube-games.md` |
 | `vendor/` | git-ignored local checkouts of Gate, Geyserite and Connect, where present: read only |
 

@@ -128,7 +128,7 @@ mk dev .
 
 ## Next to a Worker
 
-Your own backend for a game, such as friends, parties or a shop, can live in the same project as a [Cloudflare Worker](https://developers.cloudflare.com/workers/), with Cloudflare's Vite plugin next to `minekube()`:
+Your own backend for a game, such as friends, parties or a shop, can live in the same project as a [Cloudflare Worker](https://developers.cloudflare.com/workers/), with Cloudflare's Vite plugin next to `minekube()`. The Worker's configuration goes into `cloudflare({ config })`, in the same fields a wrangler file has, so the project needs no wrangler file:
 
 ```ts title="vite.config.ts"
 import { cloudflare } from "@cloudflare/vite-plugin";
@@ -142,13 +142,22 @@ const project = {
 
 export default defineConfig(({ mode }) => ({
   plugins: [
-    cloudflare({ config: { vars: { ISSUER: issuer(project, { network: "play", mode }), AUDIENCE: "https://friends.example.workers.dev" } } }),
+    cloudflare({
+      config: {
+        name: "friends",
+        main: "worker/index.ts",
+        compatibility_date: "2026-11-01",
+        vars: { ISSUER: issuer(project, { network: "play", mode }), AUDIENCE: "https://friends.example.workers.dev" },
+        durable_objects: { bindings: [{ name: "FRIENDS", class_name: "FriendsObject" }] },
+        migrations: [{ tag: "v1", new_sqlite_classes: ["FriendsObject"] }],
+      },
+    }),
     minekube(project),
   ],
 }));
 ```
 
-- **`vite build` builds both:** the bundles into `dist/` with `minekube.json`, then the Worker into `dist/<worker>/` for `wrangler deploy`.
+- **`vite build` builds both:** the bundles into `dist/` with `minekube.json`, then the Worker into `dist/<worker>/` with the `wrangler.json` Cloudflare's plugin writes from `config`. `wrangler deploy` in the project deploys that build.
 - **`vite dev` runs both:** the Worker in `workerd`, as Cloudflare's plugin does, and the bundles installed on every save. Run it with Node (`bun run dev` with `"dev": "vite dev"` in `package.json`): Cloudflare's plugin cannot start `workerd` from Bun, so `mk dev` installs the bundles but leaves the Worker out.
 - **`issuer(options, { network, mode })`** is the issuer of the network's [instance tokens](/identity/instance-tokens) at the Minekube API the project uses: `MINEKUBE_API`, else `api`, else the one this release was built for, as `mk deploy` picks it (`mk deploy --api` builds with it as `MINEKUBE_API`). In the `development` mode, without `MINEKUBE_API`, it is the API your dev servers join: `dev.join`'s, else the one on your machine. A Worker that trusts it knows which server of the network calls it. It throws outside `development` when nothing names an API, as in a checkout, and for a registry over plain HTTP that is not on your machine. The issuer is the registry's origin and `/n/<network>`, so write the Minekube API URL as the servers' `connector.json` does: `localhost` and `127.0.0.1` are two issuers.
 
