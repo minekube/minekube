@@ -65,7 +65,7 @@ const instance = (api: string) =>
         const at = yield* Clock.currentTimeMillis;
         const part = (value: object) => Effect.map(Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(value), (text) => globalThis.Buffer.from(text).toString("base64url"));
         const header = yield* part({ alg: "EdDSA", kid: id, typ: "JWT" });
-        const claims = yield* part({ iss: `${new URL(api).origin}/n/${network}`, sub: id, aud: audience, exp: Math.floor(at / 1000) + 300 });
+        const claims = yield* part({ iss: `${new URL(api).origin}/n/${network}`, sub: id, aud: audience, iat: Math.floor(at / 1000), exp: Math.floor(at / 1000) + 300 });
         const input = `${header}.${claims}`;
         const signature = yield* Effect.promise(() => crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, new TextEncoder().encode(input)));
         return `${input}.${globalThis.Buffer.from(signature).toString("base64url")}`;
@@ -475,6 +475,29 @@ describe("managed instances", () => {
       yield* eventually(Effect.sync(() => host.closed.code), (code) => code === 4003, "the socket stays open after the revoke");
       const again = yield* Effect.flip(admin.grant.revoke({ params: { network: alpha, host: "host" } }));
       expect(again._tag).toBe("NotFound");
+    })), 120_000);
+
+  test("a revoke stops a host's instances gracefully: it hears them stopped, keeps its socket while it runs them, and gets them again on reconnect", () =>
+    run(Effect.gen(function* () {
+      const { api, admin, hostToken, alpha } = yield* setup;
+      const at = (ref: string) => ({ params: { network: alpha, ref } });
+      yield* granting(admin, { params: { network: alpha, host: "host" }, payload: grant });
+      const host = yield* hostSocket(api, alpha, hostToken);
+      yield* eventually(Effect.sync(() => host.heard), (heard) => heard.length > 0, "no Snapshot");
+      const created = yield* admin.instances.ensure({ ...at("kept"), payload: { spec } });
+      yield* eventually(Effect.sync(() => host.heard), (heard) => Array.some(heard, (message) => message._tag === "Changed" && message.instance.name === "kept" && message.instance.desired === "Running"), "not told to run");
+      yield* admin.grant.revoke({ params: { network: alpha, host: "host" } });
+      const stopped = yield* eventually(Effect.sync(() => host.heard), (heard) =>
+        Array.some(heard, (message) => message._tag === "Changed" && message.instance.name === "kept" && message.instance.desired === "Stopped"), "not told to stop");
+      expect(Option.getOrUndefined(Array.findLast(stopped, (message) => message._tag === "Changed"))).toMatchObject({ instance: { name: "kept", generation: created.generation, desired: "Stopped" } });
+      expect(host.closed.code).toBeUndefined();
+      // The instance stays, held back by the grant that went, with its volumes; the host hears it again on reconnect.
+      const shown = yield* admin.instances.get({ ...at("kept"), query: {} });
+      expect(shown._tag === "Managed" ? [shown.desired, Array.map(shown.conditions ?? [], ({ type }) => type)] : []).toEqual(["Running", ["NoGrant"]]);
+      const again = yield* hostSocket(api, alpha, hostToken);
+      const snapshot = yield* eventually(Effect.sync(() => again.heard), (heard) => heard.length > 0, "no Snapshot after the revoke");
+      expect(snapshot[0]).toMatchObject({ _tag: "Snapshot", instances: [{ name: "kept", desired: "Stopped" }] });
+      yield* admin.instances.delete({ ...at("kept"), query: {} });
     })), 120_000);
 
   test("a host learns the networks that grant it, with their grants, live by a long-poll, and only its own", () =>
@@ -1060,6 +1083,23 @@ describe("a login server", () => {
       expect(taken).toBe(401);
     })), 120_000);
 
+  test("is a network's servers only, and gives no code for an admin of the API, who signs in with a token instead; operators are admins only until one is", () =>
+    run(Effect.gen(function* () {
+      const { admin, login } = yield* setup;
+      // Only a network's servers are given the role: a token of an OIDC rule could sign in as anyone.
+      const oidc = yield* Effect.flip(admin.apiAccess.change({ payload: { adds: [{ role: "login_server", subject: "oidc:ci" }] } }));
+      expect(oidc._tag).toBe("BadRequest");
+      // A code for an account that is an admin of the API is refused: a login server vouching for it would make it one.
+      const id = "00000000-0000-4000-8000-0000000ad313";
+      yield* login.login.login({ payload: { id, name: "Root" } });
+      yield* admin.apiAccess.change({ payload: { adds: [{ role: "admin", subject: `account:${id}` }] } });
+      const refused = yield* Effect.flip(login.login.login({ payload: { id, name: "Root" } }));
+      expect(refused._tag).toBe("Forbidden");
+      // The deployment's operator was an admin only until the API had one by a role: from now on its token is refused.
+      const operator = yield* Effect.flip(admin.apiAccess.change({ payload: { removes: [{ role: "admin", subject: `account:${id}` }] } }));
+      expect(operator._tag).toBe("Forbidden");
+    })), 120_000);
+
   test("asks at most so often for one player, which never slows its asking for another", () =>
     run(Effect.gen(function* () {
       const { login } = yield* setup;
@@ -1308,7 +1348,7 @@ describe("hosts of accounts", () => {
       return { record, store, credentials, client };
     });
 
-  test("an account owns its hosts: another cannot read, enroll or take one, an admin can, and an id is free again once deleted", () =>
+  test("an account owns its hosts: another cannot read, enroll or take one, an admin gives an ownerless one an owner only by naming it, and a deleted id stays its owner's", () =>
     run(Effect.gen(function* () {
       const { admin, account } = yield* setup;
       const alex = yield* account(player(1), "Alex");
@@ -1337,12 +1377,33 @@ describe("hosts of accounts", () => {
       expect(ownerless.owner).toBeUndefined();
       const opsRefused = yield* Effect.flip(alex.hosts.get({ params: { host: `${id}-ops` } }));
       expect(opsRefused._tag).toBe("Forbidden");
+      // An account's put of an ownerless host never takes it over: the API keeps it (403).
+      const notAdopted = yield* Effect.flip(alex.hosts.put({ params: { host: `${id}-ops` }, payload: {} }));
+      expect(notAdopted._tag).toBe("Forbidden");
+      expect((yield* admin.hosts.get({ params: { host: `${id}-ops` } })).owner).toBeUndefined();
+      // The admin's put again without an owner is the same; naming one gives it that owner.
+      expect((yield* admin.hosts.put({ params: { host: `${id}-ops` }, payload: {} })).owner).toBeUndefined();
       const adopted = yield* admin.hosts.put({ params: { host: `${id}-ops` }, payload: { owner: `account:${player(2)}` } });
       expect(adopted.owner).toBe(`account:${player(2)}`);
-      // Deleted, its id is free for anyone.
+      // An admin's put without an owner of another's host is a conflict too, as is naming another owner.
+      expect((yield* Effect.flip(admin.hosts.put({ params: { host: id }, payload: {} })))._tag).toBe("Conflict");
+      expect((yield* Effect.flip(admin.hosts.put({ params: { host: id }, payload: { owner: `account:${player(2)}` } })))._tag).toBe("Conflict");
+      // Deleted, its id stays its owner's: networks that used it named that host, so nobody else gets it.
       yield* alex.hosts.delete({ params: { host: id } });
-      const free = yield* sam.hosts.put({ params: { host: id }, payload: {} });
-      expect(free.owner).toBe(`account:${player(2)}`);
+      expect((yield* Effect.flip(alex.hosts.get({ params: { host: id } })))._tag).toBe("NotFound");
+      expect((yield* Effect.flip(sam.hosts.put({ params: { host: id }, payload: {} })))._tag).toBe("Conflict");
+      const again2 = yield* alex.hosts.put({ params: { host: id }, payload: {} });
+      expect(again2.owner).toBe(`account:${player(1)}`);
+    })), 120_000);
+
+  test("a host from before accounts, which networks grant but nobody claimed, is the API's: an account's put of it is refused", () =>
+    run(Effect.gen(function* () {
+      const { admin, account, alpha } = yield* setup;
+      const alex = yield* account(player(4), "Alex");
+      const id = `old-${(yield* Random.nextIntBetween(0, 2 ** 30)).toString(36)}`;
+      yield* granting(admin, { params: { network: alpha, host: id }, payload: grant });
+      const refused = yield* Effect.flip(alex.hosts.put({ params: { host: id }, payload: {} }));
+      expect(refused._tag).toBe("Forbidden");
     })), 120_000);
 
   test("enrolls with a code once, signs for this API only, rotates its key with the old one, and revoking it stops every token and socket at once", () =>

@@ -625,7 +625,8 @@ export class InstancesApi extends HttpApiGroup.make("instances")
   /**
    * The hosts that serve the network, with what each grants it and what it serves (`capabilities`) once it said so: what a
    * stack's plan checks an instance against before it applies anything, and what `mk hosts list --network` shows. Whoever
-   * reaches the network's instances reads it: its owner, an admin, its own servers.
+   * reads the network's instances reads it (the roles `deployer` and `allocator`): its owners and admins, its deployers and
+   * allocators, the API's admins, and its own servers.
    */
   .add(HttpApiEndpoint.get("hosts", "/v1/networks/:network/hosts", {
     params: { network: NetworkName },

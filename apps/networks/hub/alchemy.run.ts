@@ -38,7 +38,7 @@ export default Alchemy.Stack(
         memoryMiB: 1536,
         // The instance key, the server's identity in the network, and the game's recordings: kept when the server is replaced,
         // and when it is deleted (the API keeps a network's volumes), until they are deleted on purpose.
-        volumes: { "/data": { name: "data", sizeMiB: 5120 } },
+        volumes: { "/data": { name: "data", sizeMiB: 2048 } },
         // The hall's board, wordmark and clock are displays 6 chunks from the arrival (apps/networks/hub/src/Hall.ts); Minestom
         // sends entities within 5 unless told more. Players go on to their networks by transfer (the host's own default).
         properties: { "minestom.entity-view-distance": "8" },

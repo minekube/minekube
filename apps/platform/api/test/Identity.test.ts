@@ -13,6 +13,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, Signature.Signature | SecureRando
   Effect.runPromise(effect.pipe(Effect.provide(crypto)));
 
 const Claims = Schema.Struct({ iss: Schema.String, sub: Schema.String, aud: Schema.String, exp: Schema.Finite });
+const MemberClaims = Schema.Struct({ ...Claims.fields, iat: Schema.Finite });
 const now = () => Math.floor(DateTime.toEpochMillis(DateTime.nowUnsafe()) / 1000);
 const issuer = "https://cluster.example/issuer";
 
@@ -68,6 +69,12 @@ describe("trusted", () => {
       // An exact rule does not cover a longer subject.
       const longer = yield* refusal(token(), [rule(jwks, { subject: "system:serviceaccount:games:", match: "exact" })]);
       expect(longer).toContain("subject");
+      // A prefix that ends inside a part of the subject covers nothing (repo:acme would cover repo:acme-evil), and is
+      // never kept.
+      const undelimited = yield* refusal(token(), [rule(jwks, { subject: "system:serviceaccount:gam" })]);
+      expect(undelimited).toContain("subject");
+      expect(Identity.invalidRule({ issuer, subjectPrefix: "repo:acme" })).toContain("must end with : or /");
+      expect(Identity.invalidRule({ issuer, subjectPrefix: "repo:acme/" })).toBeUndefined();
     })));
 
   it("refuses a token signed by another key of the same issuer name", () =>
@@ -95,8 +102,8 @@ const member = Effect.gen(function* () {
   if (raw._tag !== "Success") return yield* Effect.die("not base64url");
   const id = Array.join(Array.map(Array.fromIterable(raw.success), (byte) => String.padStart(byte.toString(16), 2, "0")), "");
   const key = yield* Jwk.importPrivate(pair.privateKey, "EdDSA");
-  const sign = (claims: { readonly iss: string; readonly sub?: string; readonly kid?: string }) =>
-    Jwt.sign(Claims, { iss: claims.iss, sub: claims.sub ?? id, aud: "minekube", exp: now() + 60 }, key, { kid: claims.kid ?? id }).pipe(Effect.map(Redacted.value));
+  const sign = (claims: { readonly iss: string; readonly sub?: string; readonly kid?: string; readonly lifetime?: number }) =>
+    Jwt.sign(MemberClaims, { iss: claims.iss, sub: claims.sub ?? id, aud: "minekube", iat: now(), exp: now() + (claims.lifetime ?? 60) }, key, { kid: claims.kid ?? id }).pipe(Effect.map(Redacted.value));
   return { id, sign };
 });
 
@@ -215,7 +222,7 @@ describe("memberToken", () => {
       expect(named).toEqual({ network: "play", id: a.id });
     })));
 
-  it("refuses a member that signs as another, a token of another API or none of a network, a server let go and the wrong audience", () =>
+  it("refuses a member that signs as another, a token of another API or none of a network, a server let go, the wrong audience and a token for longer than a member signs one", () =>
     run(Effect.gen(function* () {
       const a = yield* member;
       const b = yield* member;
@@ -225,6 +232,7 @@ describe("memberToken", () => {
       yield* refusedBy(a.sign({ iss: issuer }), both, "the token is not one of a network on this API");
       yield* refusedBy(a.sign({ iss: play }), accepting([b.id]), "no key of the issuer matches the token");
       yield* refusedBy(a.sign({ iss: play }), accepting([a.id], "minekube-login"), "the token's aud claim does not match the rules");
+      yield* refusedBy(a.sign({ iss: play, lifetime: 3600 }), both, "the token lives longer than 10 minutes: a member signs a new one");
     })));
 });
 

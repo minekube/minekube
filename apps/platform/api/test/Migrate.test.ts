@@ -95,10 +95,16 @@ describe("moveTrust", () => {
     expect(value.rule?.id).toMatch(/^r[0-9a-f]{8}$/u);
   });
 
-  it("makes a join for the servers of a network of a network's rule, and no OIDC rule", () => {
-    const moved = Migrate.moveTrust({ key: "k", rule: { kind: "network", issuer: "https://api.example/n/lobby", audience: "minekube", subject: "abc", match: "exact" } });
+  it("makes a join for the servers of a network of a network's rule for all its servers, and no OIDC rule", () => {
+    const moved = Migrate.moveTrust({ key: "k", rule: { kind: "network", issuer: "https://api.example/n/lobby", audience: "minekube", subject: "", match: "prefix" } });
     expect(Option.getOrThrow(moved)).toEqual({ key: "k", join: "servers:lobby" });
-    expect(Option.isNone(Migrate.moveTrust({ key: "k", rule: { kind: "network", issuer: "https://api.example/x", audience: "minekube", subject: "abc", match: "exact" } }))).toBe(true);
+    expect(Option.isNone(Migrate.moveTrust({ key: "k", rule: { kind: "network", issuer: "https://api.example/x", audience: "minekube", subject: "", match: "prefix" } }))).toBe(true);
+  });
+
+  it("drops a network's rule for some of its servers: no role is that narrow, and a move never widens", () => {
+    const network = { kind: "network" as const, issuer: "https://api.example/n/lobby", audience: "minekube" };
+    expect(Option.isNone(Migrate.moveTrust({ key: "k", rule: { ...network, subject: "abc", match: "exact" } }))).toBe(true);
+    expect(Option.isNone(Migrate.moveTrust({ key: "k", rule: { ...network, subject: "ab", match: "prefix" } }))).toBe(true);
   });
 });
 
@@ -109,11 +115,13 @@ describe("a network's roles as tuples", () => {
       storage: 2,
       owner: { id: "11111111-1111-4111-8111-111111111111", name: "Alex" },
       "trust:a": github,
-      "trust:b": { kind: "network", issuer: "https://api.example/n/lobby", audience: "minekube", subject: "abc", match: "exact" },
+      "trust:b": { kind: "network", issuer: "https://api.example/n/lobby", audience: "minekube", subject: "", match: "prefix" },
+      "trust:c": { kind: "network", issuer: "https://api.example/n/arena", audience: "minekube", subject: "one", match: "exact" },
       "membership:m1": { id: "m1", rule: "a" },
       "membership:m2": { id: "m2", rule: "b" },
       "membership:m3": { id: "m3", rule: "gone" },
       "membership:m4": { id: "m4" },
+      "membership:m5": { id: "m5", rule: "c" },
     });
 
   it("makes the owner an owner and the founder, the rules OIDC rules with joins, and the members name the join that let them in", () =>
@@ -127,13 +135,32 @@ describe("a network's roles as tuples", () => {
         { role: "join", subject: `oidc:${id}` },
         { role: "join", subject: "servers:lobby" },
       ]);
-      expect(network.keys()).toEqual(["founder", "membership:m1", "membership:m2", "membership:m3", "membership:m4", "name", `oidc:${id}`, "storage"]);
+      expect(network.keys()).toEqual(["founder", "membership:m1", "membership:m2", "membership:m3", "membership:m4", "membership:m5", "name", `oidc:${id}`, "storage"]);
       expect(network.values.get("founder")).toEqual({ id: "11111111-1111-4111-8111-111111111111", name: "Alex" });
       expect(network.values.get("membership:m1")).toEqual({ id: "m1", rule: `oidc:${id}` });
       expect(network.values.get("membership:m2")).toEqual({ id: "m2", rule: "servers:lobby" });
       // A member of a rule that is gone names none.
       expect(network.values.get("membership:m3")).toEqual({ id: "m3" });
       expect(network.values.get("membership:m4")).toEqual({ id: "m4" });
+      // A member of a rule that named one server names none: the rule went, it joins again only by a new grant.
+      expect(network.values.get("membership:m5")).toEqual({ id: "m5" });
+      expect(network.values.get("storage")).toBe(4);
+    })));
+
+  it("leaves the roles of version 3 as they are: its members keep the role that let them in", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const network = memory({
+        name: "alpha",
+        storage: 3,
+        "oidc:ci": { issuer: "https://x", audience: "minekube", subject: "a" },
+        "membership:m1": { epoch: 1, labels: {}, rule: "oidc:ci" },
+        "membership:m2": { epoch: 1, labels: {}, rule: "servers:lobby" },
+      });
+      const { given, roles: collector } = roles();
+      yield* Migrate.network({ store: network.store, roles: collector });
+      expect(network.values.get("membership:m1")).toEqual({ epoch: 1, labels: {}, rule: "oidc:ci" });
+      expect(network.values.get("membership:m2")).toEqual({ epoch: 1, labels: {}, rule: "servers:lobby" });
+      expect(Array.filter(given, (grant) => grant.role === "join" || grant.role === "owner")).toEqual([]);
       expect(network.values.get("storage")).toBe(4);
     })));
 

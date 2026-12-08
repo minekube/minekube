@@ -22,10 +22,10 @@ The Minekube API is an Effect Cloudflare Worker in `apps/platform/api`. It keeps
 | --- | --- |
 | `MINEKUBE_NETWORK_DOMAIN` | Where networks are reached: `<network>.<domain>` |
 | `MINEKUBE_API_DOMAIN` | The API's own host name, such as `api.example.com` |
-| `MINEKUBE_OPERATORS` | The issuers whose short-lived tokens may act as a relay or an admin |
+| `MINEKUBE_OPERATORS` | The issuers whose short-lived tokens may act as a relay, or as the admin that sets the API up until an admin is given by a role |
 | `MINEKUBE_LOGIN_HUB` | Where players get a login code, such as `play.example.com`, for `mk login` to say. Optional. |
 
-There are no static tokens. A relay or an admin shows a short-lived token of an issuer in `MINEKUBE_OPERATORS`, such as a Kubernetes service account token.
+There are no static tokens. A relay shows a short-lived token of an issuer in `MINEKUBE_OPERATORS`, such as a Kubernetes service account token. An operator with the role `admin` is the API's admin only until the API has one by a role: its first deploy gives the deployment's tokens that role through an OIDC rule of the API (`Minekube.Oidc` and `Minekube.Access` with the role `admin`), and from then on that rule lets them in. An admin signs in with such a token (`MINEKUBE_API_TOKEN`), never with a login code: no login server gives one for an admin.
 
 ## The relay
 

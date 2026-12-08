@@ -258,8 +258,11 @@ export class AdminApi extends HttpApiGroup.make("admin")
 
 /** For Minekube's login servers, about a player Mojang just authenticated there. */
 export class LoginApi extends HttpApiGroup.make("login")
-  /** A one-time code for `mk login`. */
-  .add(HttpApiEndpoint.post("login", "/v1/logins", { payload: Player, success: LoginCode }))
+  /**
+   * A one-time code for `mk login`. Never for an admin of the API (403): a login server vouches for players, and whoever
+   * deploys to it must not become an admin by it. An admin signs in with a token of an OIDC rule (MINEKUBE_API_TOKEN).
+   */
+  .add(HttpApiEndpoint.post("login", "/v1/logins", { payload: Player, success: LoginCode, error: Forbidden }))
   /**
    * Whether the player linked their account, and their networks, to show them where to play. Limited per player of
    * each login server, and for each login server in all.

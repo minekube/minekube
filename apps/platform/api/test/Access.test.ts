@@ -130,9 +130,10 @@ describe("hosts: who owns one, and which one a network uses", () => {
       const samOwns = yield* Access.can(permissions, { scope: cloud, roles: ["owner"], who: Access.account(samId) });
       const alexOwns = yield* Access.can(permissions, { scope: cloud, roles: ["owner"], who: Access.account(alexId) });
       expect([samOwns, alexOwns]).toEqual([true, false]);
-      // The index of who owns what keeps an account's hosts as it keeps its networks, and not the networks' uses of hosts.
+      // The index of who owns what keeps an account's hosts as it keeps its networks, and the networks' uses of hosts, so a
+      // host's sockets are found by its id in every network that uses it.
       const entries = yield* permissions.shard.outbox.pending(100);
-      expect(Array.map(Access.indexed(entries), (entry) => `${entry.tuple.object.type}:${entry.tuple.object.id} ${entry.tuple.subject.id}`)).toEqual([`network:play ${alexId}`, `host:cloud-games ${samId}`]);
+      expect(Array.map(Access.indexed(entries), (entry) => `${entry.tuple.object.type}:${entry.tuple.object.id} ${entry.tuple.subject.id}`)).toEqual([`network:play ${alexId}`, "network:play cloud-games", `host:cloud-games ${samId}`]);
     })));
 });
 

@@ -44,7 +44,7 @@ export const model = Model.make({
   api: {
     operator: direct("principal"),
     admin: union(computed("operator"), direct("account", "oidc_rule#match")),
-    login_server: direct("network#instance", "oidc_rule#match"),
+    login_server: direct("network#instance"),
   },
 });
 
@@ -330,9 +330,14 @@ export interface Asked {
   readonly who: Who;
 }
 
-/** What the account index keeps of an outbox entry: an account's tuple on a network or a host. */
+/**
+ * What the account index keeps of an outbox entry: an account's tuple on a network or a host, and a network's use of a
+ * host (`uses`), so the networks a host serves are found by its id, also those whose grant no host index has yet.
+ */
 export const indexed = (entries: ReadonlyArray<Tuple.OutboxEntry>) =>
-  Array.filter(entries, ({ tuple }) => (tuple.object.type === "network" || tuple.object.type === "host") && tuple.subject.type === "account");
+  Array.filter(entries, ({ tuple }) =>
+    ((tuple.object.type === "network" || tuple.object.type === "host") && tuple.subject.type === "account") ||
+    (tuple.object.type === "network" && tuple.relation === "uses" && tuple.subject.type === "host"));
 
 /** The most tuples one write of the engine takes (`LimitExceeded` past it): a change of more goes in batches of the same transaction. */
 const writeBatch = 100;

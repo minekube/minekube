@@ -1,7 +1,7 @@
 import { defaultAudience, OidcRule as OidcRuleSchema, type OidcRule } from "@minekube/network/Access";
 import { type HostKey, tokenLifetime } from "@minekube/network/Hosts";
 import { HostId, isNetworkIssuer, issuerOf, type MemberKey, type OpenIdConfiguration, type Operator } from "@minekube/network/Registry";
-import { Array, Effect, Layer, Option, Schema, String } from "effect";
+import { Array, Clock, Effect, Layer, Option, Schema, String } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
 import { dual } from "effect/Function";
@@ -64,12 +64,18 @@ export const sameTokens: {
   return sameRule({ ...tokensOfLeft, audience: left.audience ?? defaultAudience }, { ...tokensOfRight, audience: right.audience ?? defaultAudience });
 });
 
-/** Whether `rule` covers a token's subject. */
+/**
+ * Whether a subject prefix ends where a part of a subject does (`:` or `/`), so `repo:acme/` never covers
+ * `repo:acme-evil/...`. A rule with another prefix covers nothing.
+ */
+export const delimitedPrefix = (prefix: string) => String.endsWith(prefix, ":") || String.endsWith(prefix, "/");
+
+/** Whether `rule` trusts tokens whose subject is `subject`. */
 export const covers: {
   (subject: string): (rule: TokenRule) => boolean;
   (rule: TokenRule, subject: string): boolean;
-} = dual(2, (rule: TokenRule, subject: string) =>
-  rule.match === "exact" ? subject === rule.subject : String.startsWith(subject, rule.subject));
+} = dual(2, (rule: TokenRule, subject: string): boolean =>
+  rule.match === "exact" ? subject === rule.subject : delimitedPrefix(rule.subject) && String.startsWith(subject, rule.subject));
 
 /** Why a token does not let a key in. The reason goes back to the instance, so it names no secret. */
 export class Untrusted extends Schema.TaggedError<Untrusted, { readonly brand: unique symbol }>()("Untrusted", { reason: Schema.String }) {}
@@ -133,19 +139,44 @@ const namesNetwork = (issuer: string) => {
 };
 
 /**
- * Why the API does not keep the OIDC rule `rule`, or `undefined` when it does. An issuer that reads as a Minekube
+ * Why the API does not keep the OIDC rule `rule`, or `undefined` when it does: a subject prefix must end with a delimiter
+ * (`delimitedPrefix`). An issuer that reads as a Minekube
  * network's (`namesNetwork`) is refused: its tokens are any member's, so a role for a network's servers is given with
  * `servers:<network>`, which lets in only the server whose key signed the token (`memberToken`).
  */
 export const invalidRule = (rule: OidcRule) =>
   namesNetwork(rule.issuer)
     ? `${rule.issuer} reads as a Minekube network's issuer: give the role to servers:<network> instead, so only the server that signed its token counts`
+    : "subjectPrefix" in rule && !delimitedPrefix(rule.subjectPrefix)
+    ? `The subject prefix ${rule.subjectPrefix} must end with : or /, so it never covers a subject that only starts like it (repo:acme-evil for repo:acme)`
     : undefined;
 
-/** The issuer's key set through its discovery document. The issuer comes from an OIDC rule, never from the token alone. */
+/** How long an issuer's key set read through its discovery is used before it is read again. */
+const keysFor = 5 * 60_000;
+
+/**
+ * How long a key set is kept at least, even when a token it does not verify asks to read it again (a rotated key): so
+ * tokens that do not check out make the API ask an issuer once in this time at most, however many come.
+ */
+const keysAtLeast = 30_000;
+
+/** The most issuers whose key sets one isolate keeps: past it the oldest goes. */
+const keptIssuers = 64;
+
+/**
+ * Each issuer's key set as read last, per isolate, for `keysFor`: the tokens of an issuer some rule names never make
+ * the API ask the issuer each time. A token its kept set does not verify drops it (`trusted`), so a rotated key counts
+ * from the next token on.
+ */
+const keySets = new Map<string, { readonly keys: unknown; readonly read: number; readonly until: number }>();
+
+/** The issuer's key set through its discovery document, or as kept. The issuer comes from an OIDC rule, never from the token alone. */
 const remoteKeys = (issuer: string) =>
   Layer.unwrap(
     Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const kept = keySets.get(issuer);
+      if (kept !== undefined && kept.until > now) return yield* localKeys(kept.keys);
       if (!reachable(issuer)) return yield* Untrusted.make({ reason: `the issuer ${issuer} is not HTTPS; give the rule its key set` });
       const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
       const found = yield* client.get(`${String.replace(issuer, /\/$/, "")}/.well-known/openid-configuration`).pipe(
@@ -154,12 +185,18 @@ const remoteKeys = (issuer: string) =>
       );
       if (found.issuer !== issuer) return yield* Untrusted.make({ reason: `the issuer ${issuer} names itself ${found.issuer}` });
       if (!reachable(found.jwks_uri)) return yield* Untrusted.make({ reason: `the issuer ${issuer} keeps its keys at ${found.jwks_uri}, which is not HTTPS` });
-      // Read now, for this one token: a key the issuer dropped, such as a server a network let go, counts no longer.
       const keys = yield* client.get(found.jwks_uri).pipe(
         Effect.flatMap((response) => response.json),
         Effect.mapError(() => Untrusted.make({ reason: "the issuer's key set could not be read" })),
       );
-      return yield* localKeys(keys);
+      const layer = yield* localKeys(keys);
+      keySets.delete(issuer);
+      keySets.set(issuer, { keys, read: now, until: now + keysFor });
+      for (const oldest of keySets.keys()) {
+        if (keySets.size <= keptIssuers) break;
+        keySets.delete(oldest);
+      }
+      return layer;
     }),
   ).pipe(
     // Neither the discovery document nor the key set may send the API elsewhere.
@@ -201,6 +238,12 @@ export const trusted = Effect.fn("Identity.trusted")(function* <R extends TokenR
       Layer.provideMerge(Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))),
     )),
     Effect.mapError((error) => (Schema.is(Untrusted)(error) ? error : Untrusted.make({ reason: why(error) }))),
+    // A kept key set that did not verify it may be one the issuer rotated since: a token after `keysAtLeast` reads it again.
+    Effect.tapError(() =>
+      Effect.map(Clock.currentTimeMillis, (now) => {
+        const kept = keySets.get(issuer);
+        if (kept !== undefined && now - kept.read >= keysAtLeast) keySets.delete(issuer);
+      })),
   );
   const { sub, aud } = verified.registeredClaims;
   const audiences = typeof aud === "string" ? [aud] : (aud ?? []);
@@ -246,7 +289,7 @@ export const memberToken = Effect.fn("Identity.memberToken")(function* <R>(
     audience: options.audience,
     algorithms: ["EdDSA"],
     clockTolerance: "30 seconds",
-    requiredClaims: ["exp", "sub", "aud"],
+    requiredClaims: ["exp", "iat", "sub", "aud"],
   }).pipe(
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the key set is the network's members' keys now, and verifies this one token.
     Effect.provide(Layer.unwrap(localKeys({ keys: Array.map(ids, memberKey) })).pipe(
@@ -254,9 +297,13 @@ export const memberToken = Effect.fn("Identity.memberToken")(function* <R>(
     )),
     Effect.mapError((error) => (Schema.is(Untrusted)(error) ? error : Untrusted.make({ reason: why(error) }))),
   );
-  const { sub } = verified.registeredClaims;
+  const { sub, exp, iat } = verified.registeredClaims;
   if (sub === undefined || verified.protectedHeader.kid !== sub) {
     return yield* Untrusted.make({ reason: "the token's subject is not the key that signed it" });
+  }
+  // A member signs its tokens for minutes (the connector for 5): one good for longer is no member's, and a stolen one ends soon.
+  if (exp === undefined || iat === undefined || exp - iat > tokenLifetime) {
+    return yield* Untrusted.make({ reason: `the token lives longer than ${tokenLifetime / 60} minutes: a member signs a new one` });
   }
   return { network: name, id: sub };
 });

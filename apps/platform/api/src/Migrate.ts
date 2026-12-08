@@ -114,15 +114,18 @@ export interface Moved {
 }
 
 /**
- * A trust rule as roles: a network's issuer (`kind: "network"`) becomes `join` for the servers of that network, so any of
- * its servers may join (labels, and which server a rule named, are not kept: a role holds none); any other rule is an
- * OIDC rule with an id and `join` for it.
+ * A trust rule as roles, never wider than it was: a network's issuer (`kind: "network"`) for every server of that network
+ * (the prefix `""`) becomes `join` for the servers of that network (its labels are not kept: a role holds none). One
+ * that named some of its servers only (one server, or a prefix) has no role as narrow, so it goes: the network grants
+ * that network's servers again (`mk access`), as `infra/AGENTS.md` says. Any other rule is an OIDC rule with an id
+ * and `join` for it.
  */
 export const moveTrust = ({ key, rule }: { readonly key: string; readonly rule: StoredTrust }): Option.Option<Moved> => {
   if (rule.kind === "network") {
     const url = URL.parse(rule.issuer);
     const name = url !== null && isNetworkIssuer(rule.issuer) ? String.slice("/n/".length)(url.pathname) : undefined;
-    return name === undefined ? Option.none() : Option.some({ key, join: `servers:${name}` });
+    const everyServer = rule.match === "prefix" && rule.subject === "";
+    return name === undefined || !everyServer ? Option.none() : Option.some({ key, join: `servers:${name}` });
   }
   const id = migratedId(rule);
   const same = {
@@ -177,6 +180,14 @@ export const network = <R>({ store, roles }: { readonly store: Store<R>; readonl
       if (yield* holds(store, memberRecords)) yield* store.put("used", true);
       for (const prefix of ["member:", "instance:", "granted:"]) yield* sweep(store, prefix, () => true);
     }
+    // Version 3 has its roles as tuples already: a membership's `rule` names its role, which only this move rewrites.
+    if (from < 3) yield* rolesFromRecords({ store, roles });
+    if (from < 4) yield* hostsAndPriorities({ store, roles });
+  }));
+
+/** A `Network` of version 2 or older: its owner and trust rules become roles, and what a member's rule names follows. */
+const rolesFromRecords = <R>({ store, roles }: { readonly store: Store<R>; readonly roles: Roles<R> }) =>
+  Effect.gen(function* () {
     const owner = yield* store.get("owner");
     if (typeof owner === "object" && owner !== null && "id" in owner && typeof owner.id === "string") {
       yield* roles.give([{ role: "owner", subject: `account:${owner.id}` }]);
@@ -197,8 +208,7 @@ export const network = <R>({ store, roles }: { readonly store: Store<R>; readonl
       }, { concurrency: 1, discard: true }));
     // Last: a stop before it leaves the rules to move again.
     yield* sweep(store, "trust:", () => true);
-    if (from < 4) yield* hostsAndPriorities({ store, roles });
-  }));
+  });
 
 /** An account that owns a network, as the `Accounts` kept it (`owns:<account>:<network>`). */
 export interface Owning {

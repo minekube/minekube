@@ -152,6 +152,12 @@ export default Alchemy.Stack(
     const api = yield* Api.pipe(Alchemy.renamedFrom("Registry"));
     const dns = Cloudflare.Zone.Zone.lookup({ name: zone });
     const accounts = yield* RelayAccounts({ namespace: namespaceOf(stage) });
+    // The stage's deploys keep their rights once the API has an admin by role: `mk-admin`'s tokens are an admin of the API
+    // by an OIDC rule of its own. Its operator token (`MINEKUBE_OPERATORS`, honored only until an admin by role exists)
+    // makes both on the first deploy; from then on the rule is what lets it in.
+    const adminRule = yield* Cluster.rule(namespaceOf(stage), "mk-admin", apiUrl).pipe(Effect.orDie);
+    const deployer = yield* Minekube.Oidc("MkAdmin", { issuer: adminRule.issuer, audience: apiUrl, subject: adminRule.subject, jwks: adminRule.jwks });
+    yield* Minekube.Access("MkAdminIsApiAdmin", { role: "admin", subjects: [deployer.subject] });
 
     const host = `relay.${domain}`;
     yield* Cluster.BandwidthChecked({ freeHosting: freeHosting[stage] === true });
@@ -178,12 +184,13 @@ export default Alchemy.Stack(
     yield* Cloudflare.DNS.Record("RelayRecord", { zoneId: dns.zoneId, name: host, type: "A", content: address, ttl: 300, proxied: false });
     yield* Cloudflare.DNS.Record("NetworksRecord", { zoneId: dns.zoneId, name: `*.${domain}`, type: "A", content: address, ttl: 300, proxied: false });
     // The hub is a network like anyone's (apps/networks/hub/alchemy.run.ts, deployed from there). What Minekube gives it as the
-    // operator: Cloud Games' grant, which never sleeps and lets a server of it run always. Login rights (where players get
-    // their login codes) move to an Access step later.
+    // operator: Cloud Games' grant, which never sleeps and lets a server of it run always, within the share of the host the
+    // free networks leave to admins' grants (`cloudGamesCapacity` less `free`: one server, 1536 MiB, 4096 MiB of volumes),
+    // and the login right of its servers, where players get their login codes.
     yield* Minekube.Grant("PlayGrant", {
       network: "play",
       host: cloudGames.host,
-      limits: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 5120, wake: ["onRoute", "manual", "always"] },
+      limits: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 2048, wake: ["onRoute", "manual", "always"] },
     });
     yield* Minekube.Access("PlayUsesCloudGames", { network: "play", role: "uses", subjects: [Minekube.host(CloudGames.hostUserOf(stage))] });
     yield* Minekube.Access("HubLoginServer", { role: "login_server", subjects: [Minekube.serversOf("play")] });

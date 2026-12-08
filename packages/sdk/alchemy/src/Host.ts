@@ -20,8 +20,19 @@ import type { AccessSubject } from "@minekube/network/Access";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { Clock, Effect, Redacted } from "effect";
+import { Clock, Effect, Redacted, Schema } from "effect";
 import { MinekubeApi } from "./Api.ts";
+
+/** The API answered with a host that another account owns than the stack names: never taken as this stack's. */
+export class HostOwnedElsewhere extends Schema.TaggedError<HostOwnedElsewhere, { readonly brand: unique symbol }>()("MinekubeHostOwnedElsewhere", {
+  host: Schema.String,
+  owner: Schema.optionalKey(Schema.String),
+  wanted: Schema.String,
+}) {
+  override get message() {
+    return `The host ${this.host} belongs to ${this.owner ?? "nobody"}, not ${this.wanted}: pick another id, or have an admin of the API name its owner`;
+  }
+}
 
 export interface HostProps {
   /** The host's id at the API: lowercase letters, digits and `-` `.` `_` `:`, at most 128 characters. */
@@ -61,6 +72,7 @@ export const HostProvider =
       }),
       reconcile: Effect.fn(function* ({ news, output }) {
         const record = yield* api.call((client) => client.hosts.put({ params: { host: news.host }, payload: news.owner === undefined ? {} : { owner: news.owner } }));
+        if (news.owner !== undefined && record.owner !== news.owner) return yield* HostOwnedElsewhere.make({ host: news.host, ...(record.owner === undefined ? {} : { owner: record.owner }), wanted: news.owner });
         const owner = record.owner === undefined ? {} : { owner: record.owner };
         if (record.key !== undefined) return { host: news.host, ...owner, enrolled: true, enrollmentCode: Redacted.make(""), enrollmentExpiresAt: 0 };
         // No key yet: keep the code a deploy asked for while it is good, else ask for another.
