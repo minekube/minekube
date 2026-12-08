@@ -199,7 +199,7 @@ class Profiler internal constructor(private val engine: Engine, private val revi
 
         /**
          * The profiler of a runtime that [engine] runs bundles in, with the ring recording started when the environment
-         * asks: `MINEKUBE_PROFILE=ring`, which a development server gets from `profile.ring` in vite.config.ts.
+         * asks: `MINEKUBE_PROFILE=ring`, which a development server gets from `mk server --profile`.
          */
         internal fun fromEnvironment(engine: Engine, revisions: () -> Map<String, String>, log: (String) -> Unit): Profiler {
             val profiler = Profiler(engine, revisions)

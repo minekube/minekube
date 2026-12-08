@@ -71,7 +71,7 @@ mk profile run                # 15 seconds, the dev server of this slot
 mk profile run --seconds 40   # longer, for a slow reload or a minigame round
 ```
 
-Start it, then do what is slow (join, run the command, save a file so the bundle reloads, wait for the tick); it prints the functions the JS spent most of its samples in. In `mk dev`, the `p` key does the same. `mk profile` goes through the slot's daemon (`mk daemon`; `mk dev` starts it for `p`), so a daemon must run for the same slot as the dev server.
+Start it, then do what is slow (join, run the command, save a file so the bundle reloads, wait for the tick); it prints the functions the JS spent most of its samples in. `mk profile` measures the dev server `mk server` runs, through the slot's daemon (`mk daemon`), so a daemon must run for the same slot as the dev server. The servers a stack declares, which `mk dev` runs, have no profiler endpoint yet: profile a game on `mk server`.
 
 The result goes to `.minekube/profiles/<id>` in the project:
 

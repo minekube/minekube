@@ -497,7 +497,7 @@ export const serverCommand = Command.make("server", {
     "The server's directory. Defaults to server in the Minekube home (minestom for Minestom).",
   )),
   platform: Flag.Literals("platform", ["paper", "minestom"]).pipe(Flag.optional, Flag.withDescription(
-    "The server to run, on the same port either way; Minestom has no RCON. Defaults to minestom in a project whose bundles are all Minestom bundles, else paper.",
+    "The server to run, on the same port either way; Minestom has no RCON. Defaults to paper.",
   )),
   java: Flag.String("java").pipe(Flag.optional, Flag.withMetavar("path"), Flag.withDescription(
     "The Java executable. Defaults to the pinned Oracle GraalVM, which JIT-compiles game code, downloaded once into the Minekube home (in a checkout, java from the PATH).",

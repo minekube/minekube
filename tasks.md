@@ -49,6 +49,8 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
     - Versionen unabhängig vom Network (`POST /v1/versions`, `POST /v1/networks/:network/deployments`).
     - Eine Rolle `viewer`, falls Bedarf; `MINEKUBE_OPERATORS` setzt bis dahin nur den ersten Admin auf.
     - Die Referenz der Minekube API generiert aus den `HttpApi`-Definitionen (siehe „Docs nach Produkten“).
+    - `mk profile` für die Server eines Stacks: Der Profiler (`mk profile`, `Control.kt`) misst bisher nur den Dev-Server von `mk server`, ein Endpunkt je Slot. Die Instanzen, die `mk dev` auf dem Dev-Host startet, bekommen keinen; dafür braucht jede Entwicklungsinstanz einen eigenen Endpunkt, den der Daemon nach Instanz wählt, und dann wieder die Taste `p` in `mk dev`.
+    - Das `bun.lock` der Vorlage (`apps/cli/template/bun.lock`) nennt noch `@minekube/vite`; neu erzeugen mit den Paketen eines Release.
 
 ## Daneben
 
