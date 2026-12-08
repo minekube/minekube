@@ -43,6 +43,10 @@ What developers see is the public [`minekube-games` skill](../../../tools/mineku
 | `docs/` | design decisions, in German: `runtime.md`, `network.md`, `connector.md`, `cloud-games.md`, `projects.md`, `backends.md`, `live-view.md`, `craftless.md`, `philosophy.md`, `minekube-games.md` |
 | `vendor/` | git-ignored local checkouts of Gate, Geyserite and Connect, where present: read only |
 
+## Measure hot paths
+
+A runtime or SDK change that touches a hot path (the bundle thread, `Host.invoke`, an event or task dispatch, a swap, anything per tick or per call) is measured with `mk profile run` on the dev server before and after, not argued about. Read `js.mapped.cpuprofile` for what the JS spends and `recording.jfr` (`jfr print --events minekube.BundleCall`) for the JVM. What you learn goes into the runtime or SDK generically, for every game, never as a fix in one game. The profiler is runtime mechanism (`Profiler.kt`, `Control.kt`, `Calls.kt` in `apps/runtime-core`) and the daemon API (`profiles.ts`); [dev setup](references/dev-setup.md) has its ports and files.
+
 ## The public skill
 
 `tools/minekube-cli/template/.agents/skills/minekube-games` is written for a game developer in their own project:

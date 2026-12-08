@@ -17,6 +17,7 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 - **One dev server.** Reuse the running one; your game reloads on save. Its ports depend on the dev slot ([dev loop](references/dev-loop.md#ports-and-dev-slots)): read them from what `mk server` and `mk dev` print, never assume 25569.
 - **Only the world survives.** A save, a restart after a failure and a sleeping server each start the game from `init` with a fresh Model; blocks and entities stay ([what survives](references/game-structure.md#what-survives)).
 - **Config, CLI or API, the same thing.** Whatever you do with `mk` is a call to the Minekube API, and what belongs to the project is declared in `vite.config.ts` (bundles, platform versions, targets, `api`, `dev.join`). Prefer the config for what should stay true; use `mk` or the API for one-off actions.
+- **Measure, don't guess.** When a game is slow (the slow-call warning, a handler, tick or render that feels slow, something heavy before a deploy), run `mk profile run`, read where the time goes in your TypeScript, change that, and measure again ([measuring](references/dev-loop.md#measuring-where-the-time-goes)).
 - **Local first.** `mk dev` talks to a Minekube API only for the fixed `instances` of `vite.config.ts` (the local one, unless `dev.join` names a network), and every deploy command goes to Minekube's API unless `--api`, `MINEKUBE_API` or `api` in `vite.config.ts` names another: `local` for the one on this machine (`mk api`), or a URL. Try a deploy with `--api local` before deploying to Minekube's.
 
 ## Your project
@@ -40,14 +41,15 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 3. **Write the server half**: `Paper.component(logic).make({ subscriptions })` with `Paper.event(...)` and `Paper.command(...)`, and a layer per Command that calls Paper ([game structure](references/game-structure.md), [Paper from TypeScript](references/paper-api.md)).
 4. **Install and play**: `mk dev` reinstalls on every save and prints where to join. Read what happened in the devtools (the address `mk dev` prints), or through the `effect-ui` MCP server of `.mcp.json`: `list_sessions`, `list_entries`, `get_chain`, `get_state`, `diff_state`. Run server commands (`op`, `tp`, `time set day`) with `mk server exec <command>`.
 5. **Keep the evidence**: copy a recording that shows the behavior into `recordings/` (`mk dev` names the newest played one when it stops). From then on the tests replay it through your current rules.
-6. **Verify**: `bun run check` and `bun test`.
+6. **Measure when it is slow**: `mk profile run`, then do the slow thing; it prints the hottest functions with your TypeScript names ([measuring](references/dev-loop.md#measuring-where-the-time-goes)).
+7. **Verify**: `bun run check` and `bun test`.
 
 ## References
 
 - [references/game-structure.md](references/game-structure.md): the two halves of a game with a complete example, Commands, events, lifetime across reloads.
 - [references/paper-api.md](references/paper-api.md): calling Paper from TypeScript: classes, events, null, numbers, collections, exceptions and resources (`Jvm`), generated Schemas, threads, timers, available globals.
 - [references/testing.md](references/testing.md): Stories, `explore`, recordings and replays, devtools and MCP.
-- [references/dev-loop.md](references/dev-loop.md): the commands, the server log, and what each runtime message means.
+- [references/dev-loop.md](references/dev-loop.md): the commands, the server log, what each runtime message means, and `mk profile`: measuring where a game spends its time.
 - [references/proxy-bundles.md](references/proxy-bundles.md): proxy bundles: the dev network (`mk server --network`) and its ports, how a save swaps the bundle, `Velocity.command`, `Velocity.event` and its `result`, threads.
 - [references/minestom.md](references/minestom.md): games on Minestom: the project, worlds as the game's own Instances, the SDK, threads, collections and constants, running it.
 - [references/deploy.md](references/deploy.md): `vite.config.ts`, `mk build`, a first deploy (a network and a target), and deploying to a network: `mk deploy`, versions, deployments, rollback, against the local Minekube API first.

@@ -105,12 +105,13 @@ const section = ({ path, doc, spec }: Documented) => [
 ];
 
 /** Facts no command's help holds: where the CLI listens. */
-const { server, devtools, daemon, api, relay, irohRelay, network } = defaults;
+const { server, devtools, daemon, api, control, relay, irohRelay, network } = defaults;
 const ports = [
   [`${server.port}`, `The dev server (\`mk server\`), RCON on ${server.rconPort}`],
   [`${devtools}`, "The Effect UI devtools and their MCP server at `/mcp`"],
   [`${daemon}`, "The Minekube daemon (`mk daemon`)"],
   [`${api}`, "The local Minekube API (`mk api`, `--port` for another): the API every command and project uses unless `--api`, `MINEKUBE_API` or `api` in vite.config.ts names another"],
+  [`${control}`, "The dev server's profiler endpoint, on 127.0.0.1 only and behind a token; `mk profile` reaches it through the daemon"],
   [`${relay}`, "The local relay (`mk relay`), where its players join"],
   [`${irohRelay}`, "The iroh relay server inside the local relay, which connectors reach it through"],
   [`${network.relay}`, "The dev network's relay, where players join (`mk server --network`)"],

@@ -360,7 +360,7 @@ exports[`the view at 160 columns, 50 rows starting 1`] = `
 │                                                ││                                                                                                            │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- c client  r reload  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                            
+ c client  r reload  p profile  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                 
 "
 `;
 
@@ -414,7 +414,7 @@ exports[`the view at 160 columns, 50 rows running 1`] = `
 │                                                ││                                                                                                            │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- c client  r reload  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                            
+ c client  r reload  p profile  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                 
 "
 `;
 
@@ -468,7 +468,7 @@ exports[`the view at 160 columns, 50 rows build failed 1`] = `
 │                                                ││                                                                                                            │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- c client  r reload  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                            
+ c client  r reload  p profile  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                 
 "
 `;
 
@@ -522,7 +522,7 @@ exports[`the view at 160 columns, 50 rows console 1`] = `
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  main › list▏                                                                                                   Tab server · ↑ history · Enter send · Esc close 
- c client  r reload  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                            
+ c client  r reload  p profile  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                 
 "
 `;
 
@@ -576,7 +576,7 @@ exports[`the view at 160 columns, 50 rows deploy confirm 1`] = `
 │                                                ││                                                                                                            │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- c client  r reload  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                            
+ c client  r reload  p profile  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                 
 "
 `;
 
@@ -692,7 +692,7 @@ exports[`deploys and versions a deploy that takes a bundle off, at 160 columns 1
 │                                                ││                                                                                                            │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- c client  r reload  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                            
+ c client  r reload  p profile  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                 
 "
 `;
 
@@ -896,7 +896,7 @@ exports[`deploys and versions a deploy on its way, at 160 columns 1`] = `
 │                                                ││                                                                                                            │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- c client  r reload  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                            
+ c client  r reload  p profile  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                 
 "
 `;
 
@@ -1012,7 +1012,7 @@ exports[`deploys and versions the versions, at 160 columns 1`] = `
 │                                                ││                                                                                                            │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- c client  r reload  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                            
+ c client  r reload  p profile  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                 
 "
 `;
 

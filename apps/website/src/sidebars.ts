@@ -208,6 +208,7 @@ const games = [
       {label: 'Overview', link: '/games/local-development/'},
       {label: 'Develop on the dev server', link: '/games/local-development/dev-server'},
       {label: 'Live swap', link: '/games/local-development/live-swap'},
+      {label: 'Profile a game', link: '/games/local-development/profile'},
       {label: 'Run the dev network', link: '/games/local-development/dev-network'},
     ],
   },

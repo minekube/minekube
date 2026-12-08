@@ -286,7 +286,7 @@ const runCommand = Command.make("run", {
     yield* describeProfile(fetched, json);
   }))),
 ).pipe(
-  Command.withShortDescription("Profile the dev server for a while and show where the time went"),
+  Command.withShortDescription("Profile the dev server and show where the time goes"),
   Command.withDescription(
     "Starts the JVM recording and the JS sampler, waits --seconds while you play, reload a bundle or trigger what is slow, stops, downloads the profile and prints the functions " +
       "that took most of the JS time, with the TypeScript names the build's source map gives. The one command to measure with.",
