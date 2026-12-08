@@ -39,9 +39,9 @@ class ControlTest {
     }
 
     /** One request as bytes on a socket, since the HTTP client sets some headers itself: the status line's code. */
-    private fun raw(headers: List<String>): Int =
+    private fun raw(headers: List<String>, version: String = "HTTP/1.1"): Int =
         Socket("127.0.0.1", control.port).use { socket ->
-            socket.getOutputStream().write(("GET /profile HTTP/1.1\r\n" + headers.joinToString("") { "$it\r\n" } + "Connection: close\r\n\r\n").toByteArray())
+            socket.getOutputStream().write(("GET /profile $version\r\n" + headers.joinToString("") { "$it\r\n" } + "Connection: close\r\n\r\n").toByteArray())
             socket.getInputStream().bufferedReader().readLine().split(" ")[1].toInt()
         }
 
@@ -69,8 +69,13 @@ class ControlTest {
         assertEquals(421, raw(listOf("Host: evil.example:${control.port}", ok)))
         assertEquals(421, raw(listOf("Host: 127.0.0.1", ok)))
         assertEquals(421, raw(listOf("Host: 127.0.0.1:1", ok)))
-        // HTTP/1.1 has no request without a host: the JDK server refuses it before the endpoint sees it.
-        assertEquals(400, raw(emptyList()))
+        // HTTP/1.1 has no request without a host. Whether the JDK's server refuses it (400) before the endpoint sees it
+        // depends on its version (25.0.5 does, 25.0.2 passes it on); the endpoint refuses it (421) all the same.
+        assertTrue(raw(emptyList()) in listOf(400, 421))
+        assertTrue(raw(listOf(ok)) in listOf(400, 421))
+        // HTTP/1.0 may come without a host, in every version of the server: the endpoint's own refusal, token or not.
+        assertEquals(421, raw(emptyList(), "HTTP/1.0"))
+        assertEquals(421, raw(listOf(ok), "HTTP/1.0"))
         // A browser always sends its page's origin.
         assertEquals(403, raw(listOf("Host: 127.0.0.1:${control.port}", "Origin: https://evil.example", ok)))
     }
