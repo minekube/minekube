@@ -2,39 +2,38 @@ import { expect, test } from "bun:test";
 import { Array, Effect, Exit } from "effect";
 import * as Architecture from "./Architecture.ts";
 import * as Laws from "./Laws.ts";
+import * as Report from "./Report.ts";
 
 // A small architecture that satisfies every law; each test below breaks it in one place.
-const decided = {
-  kind: "decision",
-  status: "decided",
-  question: "q",
-  chosen: "c",
-  why: "w",
-  alternatives: [{ option: "o", rejected: "r" }],
-  source: "test",
+const options = { chosen: { title: "c" }, other: { title: "o", tradeoff: "t" } };
+const decided = { _tag: "Decision", question: "q", options, selected: { option: "chosen", why: "w", settled: true }, source: "test" } as const;
+const proposed = { ...decided, selected: { ...decided.selected, settled: false } } as const;
+
+const nodes = {
+  rule: { _tag: "Principle", title: "Rule", statement: "s", source: "test" },
+  key: { _tag: "Primitive", title: "Key", what: "w" },
+  runtime: { _tag: "Block", layer: 1, title: "Runtime", what: "w", runs: ["jvm"], origin: { _tag: "New" } },
+  service: { _tag: "Block", layer: 3, title: "Service", what: "w", runs: ["bun"], origin: { _tag: "New" } },
+  play: { _tag: "Feature", title: "Play", story: "s" },
+  choice: decided,
 } as const;
 
 const lawful = Architecture.make({
-  nodes: {
-    rule: { kind: "principle", title: "Rule", statement: "s", source: "test" },
-    key: { kind: "primitive", title: "Key", what: "w" },
-    runtime: { kind: "block", layer: 1, title: "Runtime", what: "w", runs: ["jvm"], origin: { from: "new" } },
-    service: { kind: "block", layer: 3, title: "Service", what: "w", runs: ["bun"], origin: { from: "new" } },
-    play: { kind: "feature", title: "Play", story: "s" },
-    choice: decided,
-  },
+  nodes,
   uses: { runtime: ["key"], service: ["runtime"] },
   realizes: { play: ["service"] },
   governs: { choice: ["key", "runtime", "service"] },
+  triggers: {},
   becomes: {},
   conflicts: [],
 });
 
 const names = (architecture: Architecture.Architecture) => Array.map(Laws.violations(architecture, Laws.structural), (violation) => violation.law);
 
-test("a lawful architecture has no violations, and check succeeds", () =>
+test("a lawful architecture has no violations, decodes by its Schemas, and check succeeds", () =>
   Effect.runPromise(Effect.gen(function* () {
     expect(names(lawful)).toEqual([]);
+    yield* Architecture.validate(lawful);
     yield* Laws.check(lawful, Laws.structural);
   })));
 
@@ -42,15 +41,16 @@ test("a cycle breaks acyclic, and check fails with it", () =>
   Effect.runPromise(Effect.gen(function* () {
     const cyclic = Architecture.make({
       nodes: {
-        key: { kind: "primitive", title: "Key", what: "w" },
-        a: { kind: "block", layer: 2, title: "A", what: "w", runs: ["bun"], origin: { from: "new" } },
-        b: { kind: "block", layer: 2, title: "B", what: "w", runs: ["bun"], origin: { from: "new" } },
-        play: { kind: "feature", title: "Play", story: "s" },
+        key: { _tag: "Primitive", title: "Key", what: "w" },
+        a: { _tag: "Block", layer: 2, title: "A", what: "w", runs: ["bun"], origin: { _tag: "New" } },
+        b: { _tag: "Block", layer: 2, title: "B", what: "w", runs: ["bun"], origin: { _tag: "New" } },
+        play: { _tag: "Feature", title: "Play", story: "s" },
         choice: decided,
       },
       uses: { a: ["b", "key"], b: ["a"] },
       realizes: { play: ["a"] },
       governs: { choice: ["key", "a", "b"] },
+      triggers: {},
       becomes: {},
       conflicts: [],
     });
@@ -62,59 +62,95 @@ test("a cycle breaks acyclic, and check fails with it", () =>
 test("a block no feature needs breaks minimal; an ungoverned one breaks accountable", () =>
   Effect.runPromise(Effect.sync(() => {
     const extra = Architecture.make({
-      nodes: { ...lawful.nodes, unused: { kind: "block", layer: 2, title: "Unused", what: "w", runs: ["bun"], origin: { from: "new" } } },
+      nodes: { ...nodes, unused: { _tag: "Block", layer: 2, title: "Unused", what: "w", runs: ["bun"], origin: { _tag: "New" } } },
       uses: { runtime: ["key"], service: ["runtime"] },
       realizes: { play: ["service"] },
       governs: { choice: ["key", "runtime", "service"] },
+      triggers: {},
       becomes: {},
       conflicts: [],
     });
     expect(names(extra)).toEqual(["minimal", "accountable"]);
   })));
 
+test("a block an option requires is lawful while the option is selected, and unused once another is", () =>
+  Effect.runPromise(Effect.sync(() => {
+    const triggered = Architecture.make({
+      nodes: { ...nodes, extra: { _tag: "Block", layer: 2, title: "Extra", what: "w", runs: ["bun"], origin: { _tag: "New" } } },
+      uses: { runtime: ["key"], service: ["runtime"], extra: ["key"] },
+      realizes: { play: ["service"] },
+      governs: { choice: ["key", "runtime", "service"] },
+      triggers: { choice: { chosen: ["extra"] } },
+      becomes: {},
+      conflicts: [],
+    });
+    expect(names(triggered)).toEqual([]);
+    const other = Report.whatIf(triggered, "choice", "other", Laws.structural);
+    expect(other.drops).toEqual(["extra"]);
+    expect(Array.map(other.breaks, (violation) => violation.law)).toEqual(["minimal", "accountable"]);
+  })));
+
 test("a feature on nothing that runs breaks grounded", () =>
   Effect.runPromise(Effect.sync(() => {
     const floating = Architecture.make({
       nodes: {
-        idea: { kind: "block", layer: 3, title: "Idea", what: "w", runs: ["bun"], origin: { from: "new" } },
-        play: { kind: "feature", title: "Play", story: "s" },
+        idea: { _tag: "Block", layer: 3, title: "Idea", what: "w", runs: ["bun"], origin: { _tag: "New" } },
+        play: { _tag: "Feature", title: "Play", story: "s" },
         choice: decided,
       },
       uses: {},
       realizes: { play: ["idea"] },
       governs: { choice: ["idea"] },
+      triggers: {},
       becomes: {},
       conflicts: [],
     });
     expect(names(floating)).toEqual(["grounded"]);
   })));
 
-test("two settled rulings in conflict break consistent; a proposed one does not", () =>
+test("a selection without an alternative breaks justified", () =>
   Effect.runPromise(Effect.sync(() => {
-    const contradiction = (status: "decided" | "proposed") =>
+    const alone = Architecture.make({
+      nodes: { ...nodes, choice: { ...decided, options: { chosen: { title: "c" } } } },
+      uses: { runtime: ["key"], service: ["runtime"] },
+      realizes: { play: ["service"] },
+      governs: { choice: ["key", "runtime", "service"] },
+      triggers: {},
+      becomes: {},
+      conflicts: [],
+    });
+    expect(names(alone)).toEqual(["justified"]);
+  })));
+
+test("a settled selection against a principle breaks consistent; a proposed one, or another option, does not", () =>
+  Effect.runPromise(Effect.sync(() => {
+    const contradiction = (choice: typeof decided | typeof proposed) =>
       Architecture.make({
-        nodes: { ...lawful.nodes, choice: { ...decided, status } },
+        nodes: { ...nodes, choice },
         uses: { runtime: ["key"], service: ["runtime"] },
         realizes: { play: ["service"] },
         governs: { choice: ["key", "runtime", "service"] },
+        triggers: {},
         becomes: {},
-        conflicts: [{ between: ["choice", "rule"], because: "they disagree" }],
+        conflicts: [{ decision: "choice", option: "chosen", against: "rule", because: "they disagree" }],
       });
-    expect(names(contradiction("decided"))).toEqual(["consistent"]);
-    expect(names(contradiction("proposed"))).toEqual([]);
+    expect(names(contradiction(decided))).toEqual(["consistent"]);
+    expect(names(contradiction(proposed))).toEqual([]);
+    expect(names(Architecture.select(contradiction(decided), "choice", "other"))).toEqual([]);
   })));
 
 test("keeping a retired path unchanged breaks superseded", () =>
   Effect.runPromise(Effect.sync(() => {
     const kept = Architecture.make({
       nodes: {
-        ...lawful.nodes,
-        runtime: { kind: "block", layer: 1, title: "Runtime", what: "w", runs: ["jvm"], origin: { from: "old", change: "keep", paths: ["apps/runtime"] } },
-        old: { kind: "retired", title: "Old", where: ["apps/runtime/Legacy.kt"] },
+        ...nodes,
+        runtime: { _tag: "Block", layer: 1, title: "Runtime", what: "w", runs: ["jvm"], origin: { _tag: "Old", change: "keep", paths: ["apps/runtime"] } },
+        old: { _tag: "Retired", title: "Old", where: ["apps/runtime/Legacy.kt"] },
       },
       uses: { runtime: ["key"], service: ["runtime"] },
       realizes: { play: ["service"] },
       governs: { choice: ["key", "runtime", "service"] },
+      triggers: {},
       becomes: { old: ["runtime"] },
       conflicts: [],
     });
@@ -122,41 +158,23 @@ test("keeping a retired path unchanged breaks superseded", () =>
   })));
 
 // What the type checker refuses: `bun run check` fails if any of these compiles.
+const spec = { nodes, uses: {}, realizes: { play: ["service"] }, governs: { choice: ["key"] }, triggers: {}, becomes: {}, conflicts: [] } as const;
+
 export const refused = [
-  Architecture.make({
-    nodes: lawful.nodes,
-    // @ts-expect-error A layer-1 block cannot use a layer-3 one.
-    uses: { runtime: ["service"] },
-    realizes: { play: ["service"] },
-    governs: { choice: ["key"] },
-    becomes: {},
-    conflicts: [],
-  }),
-  Architecture.make({
-    nodes: lawful.nodes,
-    uses: {},
-    // @ts-expect-error Every feature must be realized.
-    realizes: {},
-    governs: { choice: ["key"] },
-    becomes: {},
-    conflicts: [],
-  }),
-  Architecture.make({
-    nodes: lawful.nodes,
-    uses: {},
-    // @ts-expect-error A feature is realized by blocks and primitives that exist.
-    realizes: { play: ["nowhere"] },
-    governs: { choice: ["key"] },
-    becomes: {},
-    conflicts: [],
-  }),
-  Architecture.make({
-    nodes: lawful.nodes,
-    uses: {},
-    realizes: { play: ["service"] },
-    // @ts-expect-error A decision governs at least one node.
-    governs: { choice: [] },
-    becomes: {},
-    conflicts: [],
-  }),
+  // @ts-expect-error A layer-1 block cannot use a layer-3 one.
+  Architecture.make({ ...spec, uses: { runtime: ["service"] } }),
+  // @ts-expect-error Every feature must be realized.
+  Architecture.make({ ...spec, realizes: {} }),
+  // @ts-expect-error A feature is realized by blocks and primitives that exist.
+  Architecture.make({ ...spec, realizes: { play: ["nowhere"] } }),
+  // @ts-expect-error A decision governs at least one node.
+  Architecture.make({ ...spec, governs: { choice: [] } }),
+  // @ts-expect-error A selection names one of the decision's own options.
+  Architecture.make({ ...spec, nodes: { ...nodes, choice: { ...decided, selected: { option: "missing", why: "w", settled: true } } } }),
+  // @ts-expect-error An option triggers only for its own decision's options.
+  Architecture.make({ ...spec, triggers: { choice: { missing: ["key"] } } }),
+  // @ts-expect-error A conflict names an option of its decision.
+  Architecture.make({ ...spec, conflicts: [{ decision: "choice", option: "missing", against: "rule", because: "b" }] }),
+  // @ts-expect-error A node's shape is its Schema's: a block has a layer.
+  Architecture.make({ ...spec, nodes: { ...nodes, runtime: { _tag: "Block", title: "R", what: "w", runs: ["jvm"], origin: { _tag: "New" } } } }),
 ];

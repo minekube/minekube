@@ -1,35 +1,57 @@
 /**
  * `bun run architecture`: checks Minekube's architecture against every law and prints what follows from it.
- * `--json` prints the whole graph with its summary, for pages that draw it.
+ * `--json` prints the whole graph with its summary, encoded by its Schema, for pages that draw it; `--mermaid`
+ * prints the dependency graph as a Mermaid flowchart.
  */
 import { Array, Console, Effect, Order, Record, Schema } from "effect";
+import * as Architecture from "./Architecture.ts";
 import * as Laws from "./Laws.ts";
 import { minekube } from "./minekube.ts";
+import * as Model from "./Model.ts";
 import { principleLaws } from "./principles.ts";
 import * as Report from "./Report.ts";
 
 const laws = Laws.all(principleLaws);
 
-const Document = Schema.fromJsonString(Schema.Unknown);
+/** What `--json` prints: every node and edge by its Schema, the laws, and what follows. */
+export const Document = Schema.Struct({
+  laws: Schema.Array(Schema.Struct({ name: Schema.String, says: Schema.String })),
+  violations: Schema.Array(Laws.Violation),
+  nodes: Schema.Record(Schema.String, Model.Node),
+  edges: Schema.Array(Model.Edge),
+  order: Schema.Array(Schema.String),
+  summary: Report.Summary,
+  whatIf: Schema.Array(Report.WhatIf),
+});
 
 const byUnblocks = Order.mapInput(Order.flip(Order.Number), (decision: { readonly unblocks: number }) => decision.unblocks);
 
+/** Every option a decision did not select, as the other answer it could take. */
+const alternatives = (architecture: Architecture.Architecture): ReadonlyArray<Report.WhatIf> =>
+  Array.flatMap(architecture.entries, ({ id, node }) => {
+    if (node._tag !== "Decision") return [];
+    const others = Array.filter(Record.keys(node.options), (option) => option !== node.selected?.option);
+    return Array.map(others, (option) => Report.whatIf(architecture, id, option, laws));
+  });
+
 const program = Effect.gen(function* () {
+  yield* Architecture.validate(minekube);
   const violations = Laws.violations(minekube, laws);
   const summary = Report.summary(minekube);
+  if (Array.contains(process.argv, "--mermaid")) return yield* Console.log(Report.mermaid(minekube));
   if (Array.contains(process.argv, "--json")) {
-    const json = yield* Schema.encodeEffect(Document)({
+    const json = yield* Schema.encodeEffect(Schema.fromJsonString(Document))({
       laws: Array.map(laws, ({ name, says }) => ({ name, says })),
       violations,
       nodes: minekube.nodes,
       edges: minekube.edges,
       order: Array.map(Report.buildOrder(minekube), (entry) => entry.id),
       summary,
+      whatIf: alternatives(minekube),
     });
-    yield* Console.log(json);
-    return;
+    return yield* Console.log(json);
   }
-  const counts = Array.join(Array.map(Record.toEntries(summary.counts), ([kind, count]) => `${count} ${kind}`), ", ");
+  const counts = Array.join(Array.map(Record.toEntries(summary.counts), ([tag, count]) => `${count} ${tag}`), ", ");
   yield* Console.log(`Nodes: ${counts}; edges: ${minekube.edges.length}`);
   yield* Console.log(`Laws: ${laws.length}, violations: ${violations.length}`);
   for (const violation of violations) yield* Console.log(`  ✗ ${violation.law}: ${violation.subject}: ${violation.detail}`);
@@ -39,6 +61,11 @@ const program = Effect.gen(function* () {
   yield* Console.log("\nDecisions that unblock the most:");
   const ranked = Array.sort(Array.filter(summary.decisions, (decision) => decision.status !== "decided"), byUnblocks);
   for (const { id, status, unblocks } of ranked) yield* Console.log(`  ${id} (${status}): unblocks ${unblocks}`);
+  const breaking = Array.filter(alternatives(minekube), (whatIf) => whatIf.breaks.length > 0);
+  yield* Console.log("\nOther answers that would break a law:");
+  for (const { decision, option, breaks } of breaking) {
+    yield* Console.log(`  ${decision} = ${option}: ${Array.join(Array.map(breaks, (violation) => `${violation.law} (${violation.subject})`), ", ")}`);
+  }
 });
 
 Effect.runFork(program);

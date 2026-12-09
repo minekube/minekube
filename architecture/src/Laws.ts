@@ -4,7 +4,8 @@
  */
 import { Array, Effect, Graph, Option, Record, Schema, String } from "effect";
 import { dual } from "effect/Function";
-import { type Architecture, closure, type Edge, type Entry, type IdsOf, layerOf, type Nodes, settled } from "./Architecture.ts";
+import { type Architecture, closure, type IdsOf, layerOf, type Nodes, settled } from "./Architecture.ts";
+import type * as Model from "./Model.ts";
 
 export const Violation = Schema.Struct({ law: Schema.String, subject: Schema.String, detail: Schema.String });
 export type Violation = typeof Violation.Type;
@@ -21,9 +22,25 @@ export interface Law {
 
 const violation = (law: string, subject: string, detail: string): Violation => ({ law, subject, detail });
 
-/** Whether `id` names a node of one of `kinds`. */
-const isKind = (architecture: Architecture, id: string, kinds: ReadonlyArray<string>) =>
-  Option.match(Option.fromNullishOr(architecture.nodes[id]), { onNone: () => false, onSome: (node) => Array.contains(kinds, node.kind) });
+const nodeOf = (architecture: Architecture, id: string): Option.Option<Model.Node> => Option.fromNullishOr(architecture.nodes[id]);
+
+const usable = (node: Model.Node) => node._tag === "Block" || node._tag === "Primitive";
+
+type Tagged<T extends Model.Relation["_tag"]> = Model.Edge & { readonly relation: Extract<Model.Relation, { readonly _tag: T }> };
+
+const edgesTagged = <T extends Model.Relation["_tag"]>(architecture: Architecture, tag: T): Array<Tagged<T>> =>
+  Array.filter(architecture.edges, (edge): edge is Tagged<T> => edge.relation._tag === tag);
+
+/** The option a decision selected, if any. */
+const selectedOption = (architecture: Architecture, id: string): Option.Option<string> =>
+  Option.flatMap(nodeOf(architecture, id), (node) => (node._tag === "Decision" && node.selected !== undefined ? Option.some(node.selected.option) : Option.none()));
+
+/** Nodes that options require, for the options selected now. */
+export const required = (architecture: Architecture): ReadonlySet<string> =>
+  new Set(Array.map(
+    Array.filter(edgesTagged(architecture, "Triggers"), (edge) => Option.contains(selectedOption(architecture, edge.from), edge.relation.option)),
+    (edge) => edge.to,
+  ));
 
 /** Nothing needs itself, directly or through others. */
 export const acyclic: Law = {
@@ -44,17 +61,16 @@ export const layered: Law = {
   name: "layered",
   says: "A block uses only primitives and blocks of its own layer or below.",
   violations: (architecture) =>
-    Array.flatMap(Array.filter(architecture.edges, (edge) => edge.relation === "uses"), (edge: Edge) => {
-      const layer = (id: string) => Option.flatMap(Option.fromNullishOr(architecture.nodes[id]), layerOf);
-      const from = layer(edge.from);
-      const to = layer(edge.to);
+    Array.flatMap(edgesTagged(architecture, "Uses"), (edge) => {
+      const from = Option.flatMap(nodeOf(architecture, edge.from), layerOf);
+      const to = Option.flatMap(nodeOf(architecture, edge.to), layerOf);
       if (Option.isSome(from) && Option.isSome(to) && to.value <= from.value) return [];
       return [violation("layered", `${edge.from} → ${edge.to}`, "uses a block of a higher layer, or something that is not a block")];
     }),
 };
 
-/** Whether `entry` is a primitive or a runtime: something that runs on its own. */
-const foundation = (entry: Entry) => Option.match(layerOf(entry.node), { onNone: () => false, onSome: (layer) => layer <= 1 });
+/** Whether an entry is a primitive or a runtime: something that runs on its own. */
+const foundation = (entry: Model.Entry) => Option.match(layerOf(entry.node), { onNone: () => false, onSome: (layer) => layer <= 1 });
 
 /** Every feature rests, through what realizes it, on a primitive or a runtime. */
 export const grounded: Law = {
@@ -62,45 +78,56 @@ export const grounded: Law = {
   says: "Every feature rests on a primitive or a runtime (layer 0 or 1).",
   violations: (architecture) =>
     Array.flatMap(architecture.entries, (entry) =>
-      entry.node.kind === "feature" && !Array.some(closure(architecture, entry.id), foundation)
-        ? [violation("grounded", entry.id, "reaches no primitive and no runtime")]
-        : []
+      entry.node._tag === "Feature" && !Array.some(closure(architecture, entry.id), foundation) ? [violation("grounded", entry.id, "reaches no primitive and no runtime")] : []
     ),
 };
 
-/** Every block and primitive serves at least one feature: nothing exists for its own sake. */
+/** Every block and primitive serves a feature or a selected option: nothing exists for its own sake. */
 export const minimal: Law = {
   name: "minimal",
-  says: "Every block and primitive serves at least one feature.",
+  says: "Every block and primitive serves a feature, or an option that is selected.",
   violations: (architecture) => {
-    const features = Array.filter(architecture.entries, (entry) => entry.node.kind === "feature");
-    const served = new Set(Array.flatMap(features, (feature) => Array.map(closure(architecture, feature.id), (needed) => needed.id)));
-    return Array.flatMap(architecture.entries, (entry) =>
-      isKind(architecture, entry.id, ["block", "primitive"]) && !served.has(entry.id) ? [violation("minimal", entry.id, "no feature needs it")] : []
-    );
+    const roots = [
+      ...Array.map(Array.filter(architecture.entries, (entry) => entry.node._tag === "Feature"), (entry) => entry.id),
+      ...required(architecture),
+    ];
+    const served = new Set(Array.flatMap(roots, (root) => Array.map(closure(architecture, root), (needed) => needed.id)));
+    return Array.flatMap(architecture.entries, (entry) => (usable(entry.node) && !served.has(entry.id) ? [violation("minimal", entry.id, "nothing needs it")] : []));
   },
 };
 
-/** Every block and primitive is governed by at least one decision: nothing exists without a reason. */
+/** Every block and primitive is shaped by a decision or required by a selected option: nothing exists without a reason. */
 export const accountable: Law = {
   name: "accountable",
-  says: "Every block and primitive is governed by at least one decision.",
+  says: "Every block and primitive is governed by a decision, or required by a selected option.",
   violations: (architecture) => {
-    const governed = new Set(Array.map(Array.filter(architecture.edges, (edge) => edge.relation === "governs"), (edge) => edge.to));
-    return Array.flatMap(architecture.entries, (entry) =>
-      isKind(architecture, entry.id, ["block", "primitive"]) && !governed.has(entry.id) ? [violation("accountable", entry.id, "no decision governs it")] : []
-    );
+    const reasoned = new Set([...Array.map(edgesTagged(architecture, "Governs"), (edge) => edge.to), ...required(architecture)]);
+    return Array.flatMap(architecture.entries, (entry) => (usable(entry.node) && !reasoned.has(entry.id) ? [violation("accountable", entry.id, "no decision accounts for it")] : []));
   },
 };
 
-/** No two settled rulings contradict each other. */
+/** A selection has alternatives it was chosen over, and names one of the decision's own options. */
+export const justified: Law = {
+  name: "justified",
+  says: "A selected option was chosen over at least one alternative, and belongs to its decision.",
+  violations: (architecture) =>
+    Array.flatMap(architecture.entries, ({ id, node }) => {
+      if (node._tag !== "Decision" || node.selected === undefined) return [];
+      const options = Record.keys(node.options);
+      if (!Array.contains(options, node.selected.option)) return [violation("justified", id, `selects ${node.selected.option}, which is not one of its options`)];
+      return options.length < 2 ? [violation("justified", id, "has no alternative to its selection")] : [];
+    }),
+};
+
+/** No settled selection contradicts a settled ruling. */
 export const consistent: Law = {
   name: "consistent",
-  says: "No two settled rulings (principles, decided decisions) contradict each other.",
+  says: "No settled decision selects an option that contradicts a settled ruling.",
   violations: (architecture) =>
-    Array.flatMap(Array.filter(architecture.edges, (edge) => edge.relation === "conflicts"), (edge: Edge) => {
-      const isSettled = (id: string) => Option.match(Option.fromNullishOr(architecture.nodes[id]), { onNone: () => false, onSome: settled });
-      return isSettled(edge.from) && isSettled(edge.to) ? [violation("consistent", `${edge.from} ⟂ ${edge.to}`, edge.because ?? "they contradict each other")] : [];
+    Array.flatMap(edgesTagged(architecture, "Conflicts"), (edge) => {
+      const active = Option.contains(selectedOption(architecture, edge.from), edge.relation.option);
+      const both = Array.every([edge.from, edge.to], (id) => Option.match(nodeOf(architecture, id), { onNone: () => false, onSome: settled }));
+      return active && both ? [violation("consistent", `${edge.from}.${edge.relation.option} ⟂ ${edge.to}`, edge.relation.because)] : [];
     }),
 };
 
@@ -112,10 +139,10 @@ export const superseded: Law = {
   name: "superseded",
   says: "No block keeps, unchanged, a path the architecture retired.",
   violations: (architecture) => {
-    const retired = Array.flatMap(architecture.entries, (entry) => (entry.node.kind === "retired" ? Array.map(entry.node.where, (path) => ({ id: entry.id, path })) : []));
+    const retired = Array.flatMap(architecture.entries, (entry) => (entry.node._tag === "Retired" ? Array.map(entry.node.where, (path) => ({ id: entry.id, path })) : []));
     return Array.flatMap(architecture.entries, (entry) => {
       const { node } = entry;
-      if (node.kind !== "block" || node.origin.from !== "old" || node.origin.change !== "keep") return [];
+      if (node._tag !== "Block" || node.origin._tag !== "Old" || node.origin.change !== "keep") return [];
       return Array.flatMap(node.origin.paths, (kept) =>
         Array.map(
           Array.filter(retired, ({ path }) => overlaps(kept, path)),
@@ -127,13 +154,13 @@ export const superseded: Law = {
 };
 
 /** The structural laws every architecture is held to. */
-export const structural: ReadonlyArray<Law> = [acyclic, layered, grounded, minimal, accountable, consistent, superseded];
+export const structural: ReadonlyArray<Law> = [acyclic, layered, grounded, minimal, accountable, justified, consistent, superseded];
 
 /**
  * Each principle of an architecture with its executable law, or `"review"` where only a review can hold it. Every
  * principle is named, so a new one cannot go unconsidered.
  */
-export type PrincipleLaws<N extends Nodes> = Readonly<Record<IdsOf<N, "principle">, Law | "review">>;
+export type PrincipleLaws<N extends Nodes> = Readonly<Record<IdsOf<N, "Principle">, Law | "review">>;
 
 /** Every law of an architecture: the structural ones, then its principles' own. */
 export const all = <N extends Nodes>(principles: PrincipleLaws<N>): ReadonlyArray<Law> => [
