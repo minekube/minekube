@@ -10,5 +10,5 @@ The config surface: games, names, hosts and grants as Alchemy resources, read by
 - **Used by:** mk (`cli`), Minekube's stack (`minekubeDeployment`), Examples (`examples`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Self-host the stack (`selfHost`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Governed by:** How does a project declare what it runs? (`alchemyConfig`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How does a domain resolve to its root key? (`namesInDns`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 <!-- /brief -->

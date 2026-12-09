@@ -490,11 +490,13 @@ export const minekube = Architecture.make({
       _tag: "Decision",
       question: "How does a domain resolve to its root key?",
       options: {
-        dns: { title: "A DNS TXT record _minekube.<domain> names the key, checked both ways as AT Protocol does; a bare key resolves through pkarr." },
-        registry: { title: "A registry in our API", tradeoff: "Every deployment depends on our API." },
+        dns: { title: "The key is in the record that routes: arena.example.net CNAME (or _minecraft._tcp SRV) <z32-key>.<edge-domain>; a TXT _minekube.<domain> only where the apex cannot point (A records, CNAME flattening). The edge checks back: a server must show a token 'serves <domain>' rooted in that key. A bare key is <z32-key>.<edge-domain>; server addresses come from iroh's address lookup (iroh-dns-server)." },
+        txtOnly: { title: "A TXT record _minekube.<domain> beside a CNAME to the edge, as DKIM and AT Protocol", tradeoff: "Two records to set where one does both." },
+        dane: { title: "DANE (TLSA)", tradeoff: "Binds a transport's TLS key and needs DNSSEC; the root key is an offline signing key, and many domains have no DNSSEC." },
+        registry: { title: "A registry in our API, as Vercel (a CNAME to the edge, the mapping in its database)", tradeoff: "Every edge and every federation depends on our database; a forgotten CNAME can be taken over." },
       },
-      selected: { option: "dns", why: "Whoever owns the domain owns the name, worldwide, with no registry of ours.", settled: false },
-      source: "proposal 2026-12-09",
+      selected: { option: "dns", why: "One record, as simple as Vercel's, with no registry: whoever owns the domain owns the name, and with the key in the target a forgotten record cannot be taken over.", settled: true },
+      source: "user 2026-12-09",
     },
     statementsInside: {
       _tag: "Decision",
@@ -670,7 +672,7 @@ export const minekube = Architecture.make({
       options: {
         shortLifetimes: { title: "Short lifetimes only, as iroh-services does", tradeoff: "A long delegation (a domain's key to its access service, a host grant) cannot be taken back; a stolen key keeps its rights until they run out." },
         gossipLists: { title: "Revocation lists by gossip only", tradeoff: "Every checker follows every domain it checks; a checker that was offline misses it; lists grow without lifetimes." },
-        both: { title: "By lifetime: working tokens live minutes and are bound to the holder's EndpointId; a domain's signed block list on iroh-gossip, checked in iroh's after_handshake hook, takes back long delegations and stolen keys; an epoch in the domain's DNS record revokes everything older." },
+        both: { title: "By lifetime: working tokens live minutes and are bound to the holder's EndpointId; a domain's signed block list on iroh-gossip, checked in iroh's after_handshake hook, takes back long delegations and stolen keys; a stolen root key is replaced by a new key, and with it the domain's record." },
       },
       selected: { option: "both", why: "Bound to the connection's key, a token alone is worthless, so revocation is needed only for stolen keys and ended relationships; those are rare and long-lived, and a list for them stays small.", settled: true },
       revisitWhen: "Lifetimes are configuration with defaults (10 minutes for servers and CI, an hour for player identities), not a decision.",
