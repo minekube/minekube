@@ -62,7 +62,7 @@ const freeGrant = { grant: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 20
  * "Deploy runbook"). A deploy that turns it on fails unless the cluster's Cilium runs its bandwidth manager: a plan
  * reads its config, the deploy asks its agent (`Cluster.BandwidthChecked`).
  */
-const freeHosting: Readonly<Record<string, boolean>> = { staging: true, prod: true };
+const freeHosting: Readonly<Record<string, boolean>> = { staging: false, prod: true };
 
 /**
  * Whether the stage's `mk-admin` is an admin of the API whatever its roles say (the operator role `recovery`), per stage:
