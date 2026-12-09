@@ -49,7 +49,10 @@ const program = Effect.gen(function* () {
     // Only into folders that exist: a block's folder comes with its code, never empty ahead of it.
     const files = yield* Effect.filter(Report.scaffold(minekube), (file) => fs.exists(path.join(root, path.dirname(file.path))), { concurrency: 8 });
     yield* Effect.forEach(files, (file) => fs.writeFileString(path.join(root, file.path), file.content), { concurrency: 8, discard: true });
-    return yield* Console.log(`Wrote ${files.length} READMEs, for the blocks built so far`);
+    const agents = path.join(root, "AGENTS.md");
+    const current = yield* fs.readFileString(agents);
+    yield* fs.writeFileString(agents, Report.withTree(current, minekube));
+    return yield* Console.log(`Wrote the tree in AGENTS.md and ${files.length} READMEs, for the blocks built so far`);
   }
   if (Array.contains(process.argv, "--json")) {
     const json = yield* Schema.encodeEffect(Schema.fromJsonString(Document))({

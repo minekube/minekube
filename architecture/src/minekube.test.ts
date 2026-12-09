@@ -60,3 +60,11 @@ test("packages are named as Effect names its own, and no two share a name", () =
     const names = Array.flatMap(minekube.entries, ({ node }) => (node._tag === "Block" ? Array.flatMap(node.at ?? [], (path) => Option.toArray(Report.packageName(path))) : []));
     expect(Array.dedupe(names).length).toBe(names.length);
   })));
+
+test("AGENTS.md shows the tree the graph lays out", () =>
+  Effect.runPromise(Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const agents = yield* fs.readFileString(new URL("../../AGENTS.md", import.meta.url).pathname);
+    expect(agents).toContain(Report.treeMarkers.start);
+    expect(Report.withTree(agents, minekube)).toBe(agents);
+  }).pipe(Effect.provide(BunServices.layer))));

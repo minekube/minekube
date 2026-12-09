@@ -113,7 +113,7 @@ export const minekube = Architecture.make({
       origin: { _tag: "Old", change: "keep", paths: ["packages/connect/connector", "packages/connect/connect-wire"] }, at: ["crates/connector", "crates/connect-wire"],
     },
     blobs: { _tag: "Block", layer: 1, title: "Blobs", what: "Content-addressed transfer (iroh-blobs): bundles, worlds, recordings, from whoever has them.", runs: ["rust"], origin: { _tag: "New" }, at: ["crates/node/src/blobs.rs"] },
-    gossip: { _tag: "Block", layer: 1, title: "Gossip", what: "Topics over iroh-gossip: presence, parties, bundle channels.", runs: ["rust"], origin: { _tag: "New" }, at: ["crates/node/src/gossip.rs"] },
+    gossip: { _tag: "Block", layer: 1, title: "Gossip", what: "Topics over iroh-gossip: presence, joinable games, bundle channels.", runs: ["rust"], origin: { _tag: "New" }, at: ["crates/node/src/gossip.rs"] },
     runtimeCore: {
       _tag: "Block",
       layer: 1,
@@ -149,7 +149,7 @@ export const minekube = Architecture.make({
     paperRuntime: { _tag: "Block", layer: 1, title: "Paper runtime", what: "The runtime as a Paper plugin.", runs: ["jvm"], origin: { _tag: "Old", change: "keep", paths: ["apps/runtimes/paper"] }, at: ["runtimes/paper"] },
     minestomRuntime: { _tag: "Block", layer: 1, title: "Minestom runtime", what: "The runtime on Minestom.", runs: ["jvm"], origin: { _tag: "Old", change: "keep", paths: ["apps/runtimes/minestom"] }, at: ["runtimes/minestom"] },
     velocityRuntime: { _tag: "Block", layer: 1, title: "Velocity runtime", what: "The runtime as a Velocity plugin, for proxy bundles.", runs: ["jvm"], origin: { _tag: "Old", change: "keep", paths: ["apps/runtimes/velocity"] }, at: ["runtimes/velocity"] },
-    fabricRuntime: { _tag: "Block", layer: 1, title: "Fabric runtime", what: "The runtime in the Minecraft client, for client bundles.", runs: ["jvm"], origin: { _tag: "Old", change: "keep", paths: ["apps/runtimes/fabric"] }, at: ["runtimes/client"] },
+    fabricRuntime: { _tag: "Block", layer: 1, title: "Client runtime (Fabric)", what: "The runtime in the Minecraft client, for client bundles.", runs: ["jvm"], origin: { _tag: "Old", change: "keep", paths: ["apps/runtimes/fabric"] }, at: ["runtimes/client"] },
     hostAgent: {
       _tag: "Block",
       layer: 1,
@@ -171,24 +171,24 @@ export const minekube = Architecture.make({
     sdkRuntime: {
       _tag: "Block",
       layer: 2,
-      title: "@minekube/runtime",
+      title: "Core",
       what: "What every runtime gives a bundle: Bundle, Mount, Jvm.attempt, Recording, Story tests.",
       runs: ["graaljs", ts],
       origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/runtime"] }, at: ["packages/minekube"],
     },
-    sdkPaper: { _tag: "Block", layer: 2, title: "@minekube/paper", what: "Paper's native API for games, with Effect.", runs: ["graaljs"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/paper"] }, at: ["packages/platform/paper"] },
-    sdkMinestom: { _tag: "Block", layer: 2, title: "@minekube/minestom", what: "Minestom's native API for games.", runs: ["graaljs"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/minestom"] }, at: ["packages/platform/minestom"] },
-    sdkVelocity: { _tag: "Block", layer: 2, title: "@minekube/velocity", what: "Velocity's native API for proxy bundles.", runs: ["graaljs"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/velocity"] }, at: ["packages/platform/velocity"] },
-    sdkClient: { _tag: "Block", layer: 2, title: "@minekube/client", what: "The Minecraft client's API for client bundles.", runs: ["graaljs"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/client"] }, at: ["packages/platform/client"] },
+    sdkPaper: { _tag: "Block", layer: 2, title: "Paper platform", what: "Paper's native API for games, with Effect.", runs: ["graaljs"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/paper"] }, at: ["packages/platform/paper"] },
+    sdkMinestom: { _tag: "Block", layer: 2, title: "Minestom platform", what: "Minestom's native API for games.", runs: ["graaljs"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/minestom"] }, at: ["packages/platform/minestom"] },
+    sdkVelocity: { _tag: "Block", layer: 2, title: "Velocity platform", what: "Velocity's native API for proxy bundles.", runs: ["graaljs"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/velocity"] }, at: ["packages/platform/velocity"] },
+    sdkClient: { _tag: "Block", layer: 2, title: "Client platform", what: "The Minecraft client's API for client bundles.", runs: ["graaljs"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/client"] }, at: ["packages/platform/client"] },
     platformTypes: {
       _tag: "Block",
       layer: 2,
       title: "Platform types",
-      what: "@minekube/paper-types and siblings: generated, never committed.",
+      what: "@minekube/types-paper and its siblings: generated from the jars, never committed.",
       runs: [ts],
       origin: { _tag: "Old", change: "keep", paths: ["packages/types"] }, at: ["packages/types/paper", "packages/types/minestom", "packages/types/velocity", "packages/types/minecraft"],
     },
-    view: { _tag: "Block", layer: 2, title: "@minekube/view", what: "Minecraft in the browser from Mojang's own assets.", runs: ["browser"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/view"] }, at: ["packages/view"] },
+    view: { _tag: "Block", layer: 2, title: "View", what: "Minecraft in the browser from Mojang's own assets.", runs: ["browser"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/view"] }, at: ["packages/view"] },
     rpcIroh: { _tag: "Block", layer: 2, title: "RPC over iroh", what: "RpcClient and RpcServer protocols over an iroh connection with an ALPN per group.", runs: [ts, "graaljs"], origin: { _tag: "New" }, at: ["packages/minekube/src/RpcIroh.ts"] },
     statements: { _tag: "Block", layer: 2, title: "Statements", what: "Issue, chain and verify statements offline, in TypeScript.", runs: [ts, "workers", "graaljs"], origin: { _tag: "New" }, at: ["packages/minekube/src/Statement.ts"] },
     oidcAdapter: {
@@ -212,7 +212,7 @@ export const minekube = Architecture.make({
     roles: {
       _tag: "Block",
       layer: 3,
-      title: "Roles",
+      title: "Access",
       what: "Teams and roles that issue statements, on a relationship engine.",
       runs: [ts, "workers"],
       origin: { _tag: "Old", change: "rework", paths: ["packages/platform/permissions"] }, at: ["services/access"],
@@ -239,12 +239,12 @@ export const minekube = Architecture.make({
     alchemy: {
       _tag: "Block",
       layer: 2,
-      title: "@minekube/alchemy",
+      title: "Alchemy config",
       what: "The config surface: games, names, hosts and grants as Alchemy resources, read by the same core as the CLI.",
       runs: [ts],
       origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/alchemy"] }, at: ["packages/alchemy"],
     },
-    lint: { _tag: "Block", layer: 2, title: "@minekube/oxlint", what: "Lint rules for bundles: Java.type at top level, no package objects.", runs: [ts], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/oxlint"] }, at: ["packages/oxlint"] },
+    lint: { _tag: "Block", layer: 2, title: "Lint rules", what: "Lint rules for bundles: Java.type at top level, no package objects.", runs: [ts], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/oxlint"] }, at: ["packages/oxlint"] },
 
     // Layer 3: opinionated services and tools, each optional and replaceable.
     directory: {
@@ -266,7 +266,7 @@ export const minekube = Architecture.make({
     scheduler: {
       _tag: "Block",
       layer: 3,
-      title: "Scheduler",
+      title: "Hosting",
       what: "Which host runs which instance, by the grants hosts signed.",
       runs: ["workers", ts],
       origin: { _tag: "Old", change: "rework", paths: ["apps/platform/api/src/Instances.ts", "apps/platform/api/src/Managed.ts"] }, at: ["services/hosting"],
