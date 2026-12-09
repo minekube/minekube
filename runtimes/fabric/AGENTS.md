@@ -7,7 +7,7 @@ The runtime in the Minecraft client as a Fabric mod, for client bundles.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `apps/runtimes/fabric`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`), Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
 - **Used by:** Client platform (`platformClient`).
-- **Serves:** Client bundles (`clientBundles`).
+- **Serves:** Client bundles (`clientBundles`), Player bundles (`playerBundles`).
 - **Governed by:** What may the JVM side contain? (`mechanismOnly`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** buildable now.
 <!-- /brief -->

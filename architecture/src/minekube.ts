@@ -151,7 +151,7 @@ export const minekube = Architecture.make({
       _tag: "Block",
       layer: 1,
       title: "Permissions",
-      what: "A bundle's manifest names its permissions; the runtime gives its context only the Java methods they allow (GraalJS CONSTRAINED, allowlist generated).",
+      what: "A bundle's manifest names its permissions; the runtime gives its context only the Java methods they allow (GraalJS CONSTRAINED, allowlist generated). A scope 'for one player' is kept open for player bundles, which get a contract the domain offers instead of the platform's API.",
       runs: ["jvm"],
       origin: { _tag: "New" }, at: ["runtimes/core/src/main/kotlin/com/minekube/runtime/Permissions.kt"],
     },
@@ -219,7 +219,7 @@ export const minekube = Architecture.make({
       origin: { _tag: "Old", change: "rework", paths: ["apps/platform/api/src/Identity.ts"] }, at: ["services/iam/src/Oidc.ts"],
     },
     mojangAdapter: { _tag: "Block", layer: 3, title: "Mojang adapter", what: "A Minecraft login becomes a capability: this key belongs to player UUID U.", runs: [ts, "workers"], origin: { _tag: "Old", change: "rework", paths: ["apps/platform/api/src/Joins.ts", "apps/platform/api/src/Accounts.ts"] }, at: ["services/iam/src/Mojang.ts"] },
-    transfer: { _tag: "Block", layer: 2, title: "Transfer", what: "The cookie a transfer carries: a capability naming the player, where they came from and the way back, built and checked without a platform; a game stores it and transfers through its platform's own API.", runs: ["graaljs", ts], origin: { _tag: "New" }, at: ["packages/minekube/src/Transfer.ts"] },
+    transfer: { _tag: "Block", layer: 2, title: "Transfer", what: "The cookie a transfer carries: a capability naming the player, where they came from, the way back, and room for the hashes of the player's own bundles, built and checked without a platform; a game stores it and transfers through its platform's own API.", runs: ["graaljs", ts], origin: { _tag: "New" }, at: ["packages/minekube/src/Transfer.ts"] },
     iam: {
       _tag: "Block",
       layer: 3,
@@ -326,6 +326,7 @@ export const minekube = Architecture.make({
     ciIdentity: { _tag: "Feature", title: "Deploy from CI", story: "A CI job deploys with its own identity, no stored token." },
     partiesFeature: { _tag: "Feature", title: "Parties across networks", story: "Friends stay together when one moves, across networks that trust the same party service." },
     returnTrip: { _tag: "Feature", title: "Return", story: "A player sent elsewhere can come back where they were." },
+    playerBundles: { _tag: "Feature", title: "Player bundles", story: "A player's own tools (a party HUD, a friends list, cosmetics) travel with them: in their client, or on a domain's server where its door admits them, scoped to that player." },
     joinable: { _tag: "Feature", title: "Joinable", story: "A hub shows which friends and games are joinable now, across networks." },
     serviceBundles: { _tag: "Feature", title: "Features as subscriptions", story: "An operator subscribes to a service's channel and its bundle comes to their servers, updated, with the rights they granted." },
     isolation: { _tag: "Feature", title: "Isolated bundles", story: "A foreign bundle does only what its rights allow." },
@@ -666,13 +667,23 @@ export const minekube = Architecture.make({
     },
 
     // Decisions still open.
+    playerBundlesWhere: {
+      _tag: "Decision",
+      question: "Where do a player's own bundles run?",
+      options: {
+        client: { title: "In their client only (Fabric runtime) at first", tradeoff: "Vanilla players have none." },
+        server: { title: "Also on a domain's server, scoped to that player, through a narrow contract the domain offers (as browser extensions get an API)", tradeoff: "Foreign code on the domain's server: needs the sandbox, limits per context, and a contract per kind of effect." },
+      },
+      source: "user 2026-12-09",
+    },
     playerFreedom: {
       _tag: "Decision",
       question: "Who decides where a player may go: the player, or the network they are in?",
       options: {
-        players: { title: "Players free, door and data with the network" },
-        network: { title: "Network keeps control of its players" },
+        players: { title: "Players free, door and game data with the domain: a player asks, the server they are on carries it out (our SDKs and hub do by default, a domain's own code may refuse), the destination's door decides who comes in, the transfer cookie names the way back; social data (friends, parties, who may see them) is the player's, on their key, in services they choose, shown to a domain by their capability; game data is the domain's." },
+        network: { title: "Network keeps control of its players", tradeoff: "Social data with the domain and moves off by default: a player loses their friends with every domain, and federation becomes islands." },
       },
+      selected: { option: "players", why: "It is what the mechanism already says (only the current server can transfer, only the destination can admit), and what is the player's travels with them.", settled: true },
       source: "user 2026-12-09",
     },
     revocation: {
@@ -804,6 +815,7 @@ export const minekube = Architecture.make({
     docs: ["website", "examples"],
     strictChecks: ["lint"],
     stayConnected: ["rollout", "entry", "transfer", "platformVelocity", "runtimeCore", "forwarding"],
+    playerBundles: ["fabricRuntime", "permissions", "transfer", "rollout"],
   },
 
   governs: {
@@ -841,6 +853,7 @@ export const minekube = Architecture.make({
     edgeAbuse: ["node"],
     sandboxEsVersion: ["permissions"],
     edgeTerminates: ["edge", "node", "entry", "forwarding"],
+    playerBundlesWhere: ["permissions", "transfer"],
   },
 
   triggers: { durableState: { alchemyDomain: ["durableStore"] } },

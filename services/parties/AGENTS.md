@@ -10,5 +10,5 @@ A party per key: an aggregate whose members are a view, and whose size limit is 
 - **Used by:** Hub (`hub`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Live from the laptop (`devLive`), Login by joining (`login`), Parties across networks (`partiesFeature`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), How is a service's durable state written: IAM, parties, subdomains, hosting? (`durableState`), How is the tree laid out, and what is a package? (`treeLayout`), How do services talk, to each other and to the world? (`rpcInsideHttpOutside`), Who decides where a player may go: the player, or the network they are in? (`playerFreedom`).
-- **Status:** waits on Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), Which token format carries a capability? (`statementFormat`).
+- **Status:** waits on Where do a player's own bundles run? (`playerBundlesWhere`), Which token format carries a capability? (`statementFormat`).
 <!-- /brief -->

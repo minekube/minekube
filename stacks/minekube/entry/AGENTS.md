@@ -9,5 +9,5 @@ Our domains' entry program, which a domain needs only to route or to hold player
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Stay connected (`stayConnected`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is the tree laid out, and what is a package? (`treeLayout`), What is a network? (`networkIsDomain`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`).
-- **Status:** waits on Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), Which token format carries a capability? (`statementFormat`).
+- **Status:** waits on Where do a player's own bundles run? (`playerBundlesWhere`), Which token format carries a capability? (`statementFormat`).
 <!-- /brief -->

@@ -3,7 +3,7 @@
  * `--json` prints the whole graph with its summary, encoded by its Schema, for pages that draw it; `--mermaid`
  * prints the dependency graph as a Mermaid flowchart.
  */
-import { BunServices } from "@effect/platform-bun";
+import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Array, Console, Effect, FileSystem, Option, Order, Path, Record, Schema } from "effect";
 import * as Architecture from "./Architecture.ts";
 import * as Laws from "./Laws.ts";
@@ -92,4 +92,4 @@ const program = Effect.gen(function* () {
   }
 });
 
-Effect.runFork(program.pipe(Effect.provide(BunServices.layer)));
+BunRuntime.runMain(program.pipe(Effect.provide(BunServices.layer)));

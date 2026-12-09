@@ -18,5 +18,5 @@ What every runtime gives a bundle: Bundle, Mount, Jvm.attempt, Recording, Story 
 - `RpcIroh.ts`: RPC over iroh (`rpcIroh`). RpcClient and RpcServer protocols over an iroh connection with an ALPN per group: in GraalJS through the JVM connector, on Bun through the machine's node.
 - `Capability.ts`: Capabilities (`capabilities`). Issue, narrow and verify capabilities offline, in TypeScript.
 - `Release.ts`: Releases (`release`). A release says a domain runs hash H, signed, and names the release before it: a chain, as git's. History is the chain in blobs; a rollback is a new release of an old hash. It names its providers: iroh keys or HTTPS URLs, as the BLAKE3 hash checks the bytes from anywhere.
-- `Transfer.ts`: Transfer (`transfer`). The cookie a transfer carries: a capability naming the player, where they came from and the way back, built and checked without a platform; a game stores it and transfers through its platform's own API.
+- `Transfer.ts`: Transfer (`transfer`). The cookie a transfer carries: a capability naming the player, where they came from, the way back, and room for the hashes of the player's own bundles, built and checked without a platform; a game stores it and transfers through its platform's own API.
 <!-- /brief -->
