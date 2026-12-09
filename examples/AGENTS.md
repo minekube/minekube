@@ -9,5 +9,5 @@ Games and backends to copy.
 - **Used by:** nothing.
 - **Serves:** Docs and examples (`docs`).
 - **Governed by:** How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
-- **Status:** waits on How does a domain resolve to its root key? (`namesInDns`), How is a statement revoked before it runs out? (`revocation`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
+- **Status:** waits on How does a domain resolve to its root key? (`namesInDns`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
 <!-- /brief -->

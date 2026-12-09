@@ -515,9 +515,10 @@ export const minekube = Architecture.make({
         jwt: { title: "JWT with EdDSA and key issuers, one hop", tradeoff: "No standard chains or narrowing; a chain format would be ours." },
         ucan: { title: "UCAN 1.0", tradeoff: "Still a release candidate; DAG-CBOR and varsig; no JVM library." },
         macaroons: { title: "Macaroons", tradeoff: "HMAC: only who holds the secret can check, so no offline check across domains." },
+        rcan: { title: "rcan, n0's own (iroh-services)", tradeoff: "Rust only; postcard and Rust enums as rights, so a TypeScript or JVM checker would be a port; no rule language; version 0.4." },
       },
       selected: { option: "biscuit", why: "A standard with a foundation behind it, public keys as iroh's, rules in Datalog that each domain writes itself.", settled: false },
-      revisitWhen: "A spike runs Biscuit in Rust, Bun and Workers and measures token size; if it fails, JWT with one hop.",
+      revisitWhen: "A spike runs Biscuit in Rust, Bun, Workers and GraalJS; if it fails, JWT with one hop. Measured 2026-12-09: a full chain for a transfer (domain, access, server, transfer data) is 1192 bytes, the cookie limit 5120; biscuit-wasm 0.6.0 loads in Bun only when its WASM is instantiated by hand.",
       source: "user 2026-12-09",
     },
     networkIsDomain: {
@@ -665,13 +666,15 @@ export const minekube = Architecture.make({
     },
     revocation: {
       _tag: "Decision",
-      question: "How is a statement revoked before it runs out?",
+      question: "How is a capability revoked before it runs out?",
       options: {
-        shortLifetimes: { title: "Short lifetimes only" },
-        gossipLists: { title: "Revocation lists by gossip" },
-        both: { title: "Both" },
+        shortLifetimes: { title: "Short lifetimes only, as iroh-services does", tradeoff: "A long delegation (a domain's key to its access service, a host grant) cannot be taken back; a stolen key keeps its rights until they run out." },
+        gossipLists: { title: "Revocation lists by gossip only", tradeoff: "Every checker follows every domain it checks; a checker that was offline misses it; lists grow without lifetimes." },
+        both: { title: "By lifetime: working tokens live minutes and are bound to the holder's EndpointId; a domain's signed block list on iroh-gossip, checked in iroh's after_handshake hook, takes back long delegations and stolen keys; an epoch in the domain's DNS record revokes everything older." },
       },
-      source: "proposal 2026-12-09",
+      selected: { option: "both", why: "Bound to the connection's key, a token alone is worthless, so revocation is needed only for stolen keys and ended relationships; those are rare and long-lived, and a list for them stays small.", settled: true },
+      revisitWhen: "Lifetimes are configuration with defaults (10 minutes for servers and CI, an hour for player identities), not a decision.",
+      source: "user 2026-12-09",
     },
     rightsGranularity: {
       _tag: "Decision",

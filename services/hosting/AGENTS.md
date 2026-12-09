@@ -10,7 +10,7 @@ Which host runs which instance, by the grants hosts signed.
 - **Used by:** Public HTTP API (`publicApi`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), Whose game servers does Minekube run? (`noUserServers`), How is a service's durable state written: accounts, parties, the directory, the scheduler? (`durableState`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How is a statement revoked before it runs out? (`revocation`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 
 ## Modules
 

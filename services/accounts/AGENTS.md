@@ -10,7 +10,7 @@ A login service: key belongs to player UUID. Ours is one of many.
 - **Used by:** Public HTTP API (`publicApi`), Hub (`hub`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), How is a service's durable state written: accounts, parties, the directory, the scheduler? (`durableState`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How is a statement revoked before it runs out? (`revocation`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 
 ## Modules
 
