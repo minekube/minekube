@@ -800,7 +800,6 @@ export const minekube = Architecture.make({
     minekubeService: ["minekubeDeployment"],
     docs: ["website", "examples"],
     strictChecks: ["lint"],
-    stayConnected: ["rollout", "entry", "transfer", "platformVelocity", "runtimeCore"],
     stayConnected: ["rollout", "entry", "transfer", "platformVelocity", "runtimeCore", "forwarding"],
   },
 
@@ -838,7 +837,6 @@ export const minekube = Architecture.make({
     rightsGranularity: ["permissions"],
     edgeAbuse: ["node"],
     sandboxEsVersion: ["permissions"],
-    edgeTerminates: ["edge", "node", "entry"],
     edgeTerminates: ["edge", "node", "entry", "forwarding"],
   },
 
