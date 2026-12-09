@@ -3,7 +3,8 @@
  * `--json` prints the whole graph with its summary, encoded by its Schema, for pages that draw it; `--mermaid`
  * prints the dependency graph as a Mermaid flowchart.
  */
-import { Array, Console, Effect, Order, Record, Schema } from "effect";
+import { BunServices } from "@effect/platform-bun";
+import { Array, Console, Effect, FileSystem, Order, Path, Record, Schema } from "effect";
 import * as Architecture from "./Architecture.ts";
 import * as Laws from "./Laws.ts";
 import { minekube } from "./minekube.ts";
@@ -12,6 +13,9 @@ import { principleLaws } from "./principles.ts";
 import * as Report from "./Report.ts";
 
 const laws = Laws.all(principleLaws);
+
+/** The root of the tree: two folders above this file. */
+const root = new URL("../..", import.meta.url).pathname;
 
 /** What `--json` prints: every node and edge by its Schema, the laws, and what follows. */
 export const Document = Schema.Struct({
@@ -39,6 +43,17 @@ const program = Effect.gen(function* () {
   const violations = Laws.violations(minekube, laws);
   const summary = Report.summary(minekube);
   if (Array.contains(process.argv, "--mermaid")) return yield* Console.log(Report.mermaid(minekube));
+  if (Array.contains(process.argv, "--scaffold")) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const files = Report.scaffold(minekube);
+    for (const file of files) {
+      const at = path.join(root, file.path);
+      yield* fs.makeDirectory(path.dirname(at), { recursive: true });
+      yield* fs.writeFileString(at, file.content);
+    }
+    return yield* Console.log(`Wrote ${files.length} READMEs`);
+  }
   if (Array.contains(process.argv, "--json")) {
     const json = yield* Schema.encodeEffect(Schema.fromJsonString(Document))({
       laws: Array.map(laws, ({ name, says }) => ({ name, says })),
@@ -68,4 +83,4 @@ const program = Effect.gen(function* () {
   }
 });
 
-Effect.runFork(program);
+Effect.runFork(program.pipe(Effect.provide(BunServices.layer)));

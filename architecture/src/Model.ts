@@ -16,10 +16,14 @@ export type Place = typeof Place.Type;
 
 const Text = Schema.NonEmptyString;
 
-/** Where a block comes from: written new, or taken from the old tree, as it is or reworked. */
+/**
+ * Where a block comes from: written new, taken from the old tree (as it is or reworked), or a package someone else
+ * publishes, which has no place in the tree.
+ */
 export const Origin = Schema.Union([
   Schema.TaggedStruct("New", {}),
   Schema.TaggedStruct("Old", { change: Schema.Literals(["keep", "rework"]), paths: Schema.NonEmptyArray(Text) }),
+  Schema.TaggedStruct("External", { package: Text }),
 ]);
 export type Origin = typeof Origin.Type;
 
@@ -38,6 +42,8 @@ export const Block = Schema.TaggedStruct("Block", {
   what: Text,
   runs: Schema.NonEmptyArray(Place),
   origin: Origin,
+  /** Where it lives in the tree, once built: a folder of its layer's (`Laws.placed`). None for an external package. */
+  at: Schema.optionalKey(Schema.NonEmptyArray(Text)),
   /** A rule someone chose (who may use what), as opposed to a mechanism. */
   policy: Schema.optionalKey(Schema.Literal(true)),
 });

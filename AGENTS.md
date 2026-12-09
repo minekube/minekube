@@ -2,8 +2,9 @@
 
 Minekube is rebuilt here from an empty tree. Its architecture is a typed graph, not prose: [`architecture/src/minekube.ts`](architecture/src/minekube.ts) holds every principle, decision, building block, feature and retired concept, and how they relate.
 
-- Change a decision there first. The type checker refuses a graph that names a missing node, leaves a feature unrealized or lets a block use a higher layer; `Laws` refuses cycles, unused or ungoverned blocks, features on nothing that runs, settled contradictions and retired paths kept unchanged.
+- Change a decision there first. The type checker refuses a graph that names a missing node, leaves a feature unrealized or lets a block use a higher layer; `Laws` refuses cycles, unused or ungoverned blocks, features on nothing that runs, settled contradictions and retired paths kept unchanged, blocks outside their layer's folder.
 - Build in the order `bun run architecture` prints, and only what it lists as buildable now: everything else waits on a decision that is proposed or open.
 - What is still ideal comes back from the old tree (`OldTree` in the graph), one block at a time, with its path in the block's `origin`.
+- Every block lives where its `at` says, in its layer's folder: `crates/` and `runtimes/` (1), `sdks/` (2), `apps/` (3), `deployments/`, `website/`, `examples/` (4). Each folder's README is generated from the graph by `bun run architecture --scaffold`; a test fails when one is stale.
 
 `bun run check` and `bun run test` before handing off.

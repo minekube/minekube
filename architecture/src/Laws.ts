@@ -153,8 +153,48 @@ export const superseded: Law = {
   },
 };
 
+/** The folders of the tree each layer's blocks live in. */
+export const folders: Readonly<Record<Model.Layer, ReadonlyArray<string>>> = {
+  0: [],
+  1: ["crates", "runtimes"],
+  2: ["sdks"],
+  3: ["apps"],
+  4: ["deployments", "website", "examples"],
+};
+
+/** Whether `path` is `folder` or inside it. */
+const within = (path: string, folder: string) => path === folder || String.startsWith(`${folder}/`)(path);
+
+/** A block of ours has a place in the tree, in a folder of its layer; a package someone else publishes has none. */
+export const placed: Law = {
+  name: "placed",
+  says: "A block of ours lives in a folder of its layer (crates or runtimes, sdks, apps, deployments); an external package has no place.",
+  violations: (architecture) =>
+    Array.flatMap(architecture.entries, ({ id, node }) => {
+      if (node._tag !== "Block") return [];
+      if (node.origin._tag === "External") return node.at === undefined ? [] : [violation("placed", id, "an external package has no place in the tree")];
+      if (node.at === undefined) return [violation("placed", id, "has no place in the tree")];
+      return Array.map(
+        Array.filter(node.at, (path) => !Array.some(folders[node.layer], (folder) => within(path, folder))),
+        (path) => violation("placed", id, `lives at ${path}, outside ${Array.join(folders[node.layer], ", ")}`),
+      );
+    }),
+};
+
+/** No two blocks share a place. */
+export const distinct: Law = {
+  name: "distinct",
+  says: "No two blocks share a place, and none lives inside another's.",
+  violations: (architecture) => {
+    const places = Array.flatMap(architecture.entries, ({ id, node }) => (node._tag === "Block" && node.at !== undefined ? Array.map(node.at, (path) => ({ id, path })) : []));
+    return Array.flatMap(places, (a) =>
+      Array.flatMap(places, (b) => (a.id < b.id && (within(a.path, b.path) || within(b.path, a.path)) ? [violation("distinct", `${a.id}, ${b.id}`, `${a.path} and ${b.path} overlap`)] : []))
+    );
+  },
+};
+
 /** The structural laws every architecture is held to. */
-export const structural: ReadonlyArray<Law> = [acyclic, layered, grounded, minimal, accountable, justified, consistent, superseded];
+export const structural: ReadonlyArray<Law> = [acyclic, layered, grounded, minimal, accountable, justified, consistent, superseded, placed, distinct];
 
 /**
  * Each principle of an architecture with its executable law, or `"review"` where only a review can hold it. Every

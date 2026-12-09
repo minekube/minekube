@@ -1,6 +1,6 @@
 import { BunServices } from "@effect/platform-bun";
 import { expect, test } from "bun:test";
-import { Array, Effect, Graph, Schema, String } from "effect";
+import { Array, Effect, FileSystem, Graph, Schema, String } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Architecture from "./Architecture.ts";
 import * as Laws from "./Laws.ts";
@@ -39,3 +39,15 @@ test("the build order puts everything after what it needs", () =>
     const late = Array.filter(minekube.edges, (edge) => edge.relation._tag === "Uses" && (position.get(edge.to) ?? -1) > (position.get(edge.from) ?? -1));
     expect(late).toEqual([]);
   })));
+
+test("every block's folder has the README the graph generates", () =>
+  Effect.runPromise(Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = new URL("../..", import.meta.url).pathname;
+    const stale = yield* Effect.filter(Report.scaffold(minekube), (file) =>
+      fs.readFileString(`${root}${file.path}`).pipe(
+        Effect.map((content) => content !== file.content),
+        Effect.orElseSucceed(() => true),
+      ), { concurrency: 8 });
+    expect(Array.map(stale, (file) => file.path)).toEqual([]);
+  }).pipe(Effect.provide(BunServices.layer))));
