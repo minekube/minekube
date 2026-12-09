@@ -3093,17 +3093,14 @@ const serverErrors = ErrorReporter.make(({ error, fiber }) => {
 });
 
 /**
- * The Minekube API: `MinekubeApi` (`packages/platform/network/src/MinekubeApi.ts`) and, next to it, `GET /v1/connect`, an
- * instance's control channel, a WebSocket the Worker hands to the instance's `Network` (or, without one,
- * the `Directory`).
- */
-/**
  * What the Worker's init reads with `Config` from its deployment's configuration, as `env` of the Worker itself. Alchemy
  * (beta.88) compares a Worker's `env` only as declared in its props: what its init reads becomes `env` too, but after the
  * props were compared, so a change of it alone (`MINEKUBE_DEFAULT_HOST` gone) planned no update and never reached the
- * Worker. Declared here, a change of any of them is an update. Secrets, as the init's reads were.
+ * Worker (https://github.com/alchemy-run/alchemy/issues/1850). Declared here, a change of any of them is an update.
+ * Secrets, as the init's reads were. A workaround: it goes once Alchemy compares the init's `env`. A test holds it to
+ * what the init reads (`test/Config.test.ts`).
  */
-const deployedConfig = [
+export const deployedConfig = [
   "MINEKUBE_OPERATORS",
   "MINEKUBE_NETWORK_DOMAIN",
   "MINEKUBE_LOGIN_HUB",
@@ -3113,6 +3110,11 @@ const deployedConfig = [
   "MINEKUBE_API_FAULTS",
 ] as const;
 
+/**
+ * The Minekube API: `MinekubeApi` (`packages/platform/network/src/MinekubeApi.ts`) and, next to it, `GET /v1/connect`, an
+ * instance's control channel, a WebSocket the Worker hands to the instance's `Network` (or, without one,
+ * the `Directory`).
+ */
 export default class Api extends Cloudflare.Worker<Api>()(
   "Api",
   Effect.gen(function* () {
