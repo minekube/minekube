@@ -36,7 +36,7 @@ export const minekube = Architecture.make({
     oneCapabilityThreeSurfaces: {
       _tag: "Principle",
       title: "One capability, three surfaces",
-      statement: "Whatever an operator can do is an API first; the mk CLI only calls it, and a project declares it in its Alchemy stack.",
+      statement: "Whatever an operator can do is a service's contract first (its RpcGroup); the mk CLI only calls services, and a project declares it in its Alchemy stack.",
       source: "philosophy 4, AGENTS.md",
     },
     localLikeRemote: {
@@ -539,11 +539,11 @@ export const minekube = Architecture.make({
       _tag: "Decision",
       question: "Is the Minekube API needed for things to run?",
       options: {
-        optional: { title: "No: it bundles services for convenience; a join needs primitives only." },
+        optional: { title: "No: a join, a rollout, a right and federation need primitives only; api.minekube.com is our stack bundling the services we run, a convenience anyone may replace in part or whole." },
         sourceOfTruth: { title: "The API as the source of truth for everything", tradeoff: "One point every deployment depends on." },
       },
-      selected: { option: "optional", why: "Self-hosters and federation need no central piece.", settled: false },
-      source: "proposal 2026-12-09",
+      selected: { option: "optional", why: "Self-hosters and federation need no central piece.", settled: true },
+      source: "user 2026-12-09",
     },
     oneBinary: {
       _tag: "Decision",
@@ -856,6 +856,5 @@ export const minekube = Architecture.make({
 
   conflicts: [
     { decision: "serviceChannels", option: "channels", against: "smallStableCore", because: "A subscribed service's bundle runs in the operator's process, updated by the service." },
-    { decision: "apiOptional", option: "optional", against: "oneCapabilityThreeSurfaces", because: "If the API is optional, 'an API first' means a service's RPC group, not the one Minekube API." },
   ],
 });
