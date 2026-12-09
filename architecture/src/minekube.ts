@@ -174,7 +174,7 @@ export const minekube = Architecture.make({
     paperRuntime: { _tag: "Block", layer: 1, title: "Paper runtime", what: "The runtime as a Paper plugin.", runs: ["jvm"], origin: { _tag: "Old", change: "keep", paths: ["apps/runtimes/paper"] }, at: ["runtimes/paper"] },
     minestomRuntime: { _tag: "Block", layer: 1, title: "Minestom runtime", what: "The runtime on Minestom.", runs: ["jvm"], origin: { _tag: "Old", change: "keep", paths: ["apps/runtimes/minestom"] }, at: ["runtimes/minestom"] },
     velocityRuntime: { _tag: "Block", layer: 1, title: "Velocity runtime", what: "The runtime as a Velocity plugin, for proxy bundles.", runs: ["jvm"], origin: { _tag: "Old", change: "keep", paths: ["apps/runtimes/velocity"] }, at: ["runtimes/velocity"] },
-    fabricRuntime: { _tag: "Block", layer: 1, title: "Fabric runtime", what: "The runtime in the Minecraft client as a Fabric mod, for client bundles.", runs: ["jvm"], origin: { _tag: "Old", change: "keep", paths: ["apps/runtimes/fabric"] }, at: ["runtimes/fabric"] },
+    fabricRuntime: { _tag: "Block", layer: 1, title: "Fabric runtime", what: "The runtime in the Minecraft client as a Fabric mod, the Minekube mod: loads the player's own bundles and those a domain offers, each with only its permissions.", runs: ["jvm"], origin: { _tag: "Old", change: "keep", paths: ["apps/runtimes/fabric"] }, at: ["runtimes/fabric"] },
     hostAgent: {
       _tag: "Block",
       layer: 1,
@@ -313,7 +313,7 @@ export const minekube = Architecture.make({
     minestomGames: { _tag: "Feature", title: "Minestom games", story: "A developer writes a game against Minestom's own API." },
     proxyBundles: { _tag: "Feature", title: "Proxy bundles", story: "A developer routes players with code on Velocity." },
     stayConnected: { _tag: "Feature", title: "Stay connected", story: "A player stays in the network through rollouts and failures: a swap keeps connections, a domain's entry program moves them, a transfer brings them back where they came from. How is each domain's own code." },
-    clientBundles: { _tag: "Feature", title: "Client bundles", story: "A developer ships code that runs in the player's client." },
+    clientBundles: { _tag: "Feature", title: "Client bundles", story: "A developer ships code that runs in the player's client; a server offers it to its players like a resource pack." },
     realTypes: { _tag: "Feature", title: "Real types", story: "Developers and agents see every platform's API as generated types." },
     hotReload: { _tag: "Feature", title: "Hot reload", story: "Saving swaps the game while players stay connected." },
     storyTests: { _tag: "Feature", title: "Tests without a server", story: "A game's rules run in Bun, with a scripted clock." },
@@ -666,16 +666,19 @@ export const minekube = Architecture.make({
       source: "user 2026-12-09",
     },
 
-    // Decisions still open.
     playerBundlesWhere: {
       _tag: "Decision",
       question: "Where do a player's own bundles run?",
       options: {
-        client: { title: "In their client only (Fabric runtime) at first", tradeoff: "Vanilla players have none." },
+        client: { title: "In the client (the Fabric runtime, the Minekube mod): the player's own bundles, chosen by them, travel with them; a domain's server may offer bundles as it offers a resource pack (a minekube:bundle payload naming hash, providers and permissions), the player agrees once per domain with the permissions shown, the client fetches by hash, checks BLAKE3, runs it with only those permissions, and unloads it on leaving the domain; vanilla clients ignore the payload", tradeoff: "Vanilla players have none." },
         server: { title: "Also on a domain's server, scoped to that player, through a narrow contract the domain offers (as browser extensions get an API)", tradeoff: "Foreign code on the domain's server: needs the sandbox, limits per context, and a contract per kind of effect." },
       },
+      selected: { option: "client", why: "Servers bring their player tools into the client instead of running foreign code on their own servers; one mechanism for both sources, consent as Minecraft already asks it for resource packs, and nothing changes for vanilla players.", settled: true },
+      revisitWhen: "Sandbox and rights are built and domains ask to host player bundles on their servers.",
       source: "user 2026-12-09",
     },
+
+    // Decisions still open.
     playerFreedom: {
       _tag: "Decision",
       question: "Who decides where a player may go: the player, or the network they are in?",
@@ -789,7 +792,7 @@ export const minekube = Architecture.make({
     paperGames: ["platformPaper"],
     minestomGames: ["platformMinestom"],
     proxyBundles: ["platformVelocity"],
-    clientBundles: ["platformClient"],
+    clientBundles: ["platformClient", "permissions"],
     realTypes: ["platformTypes"],
     hotReload: ["cli", "runtimeCore", "core", "rollout"],
     storyTests: ["core"],
