@@ -12,6 +12,7 @@ export const OldTree = "3283cc0a";
 const ts: Model.Place = "bun";
 
 export const minekube = Architecture.make({
+  oldTree: OldTree,
   nodes: {
     // Principles: settled, every decision is checked against them (docs/philosophy.md of the old tree, AGENTS.md).
     primitivesNotPolicy: {

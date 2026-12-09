@@ -4,7 +4,7 @@
  * prints the dependency graph as a Mermaid flowchart.
  */
 import { BunServices } from "@effect/platform-bun";
-import { Array, Console, Effect, FileSystem, Order, Path, Record, Schema } from "effect";
+import { Array, Console, Effect, FileSystem, Option, Order, Path, Record, Schema } from "effect";
 import * as Architecture from "./Architecture.ts";
 import * as Laws from "./Laws.ts";
 import { minekube } from "./minekube.ts";
@@ -46,13 +46,22 @@ const program = Effect.gen(function* () {
   if (Array.contains(process.argv, "--scaffold")) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    // Only into folders that exist: a block's folder comes with its code, never empty ahead of it.
-    const files = yield* Effect.filter(Report.scaffold(minekube), (file) => fs.exists(path.join(root, path.dirname(file.path))), { concurrency: 8 });
-    yield* Effect.forEach(files, (file) => fs.writeFileString(path.join(root, file.path), file.content), { concurrency: 8, discard: true });
+    // Each block's folder, with its brief in AGENTS.md above whatever was written there by hand, and the CLAUDE.md that imports it.
+    const folders = Report.scaffold(minekube);
+    yield* Effect.forEach(folders, ({ folder, brief }) =>
+      Effect.gen(function* () {
+        const dir = path.join(root, folder);
+        yield* fs.makeDirectory(dir, { recursive: true });
+        const agentsPath = path.join(dir, "AGENTS.md");
+        const exists = yield* fs.exists(agentsPath);
+        const existing = exists ? yield* Effect.asSome(fs.readFileString(agentsPath)) : Option.none<string>();
+        yield* fs.writeFileString(agentsPath, Report.agentsFile(existing, brief));
+        yield* fs.writeFileString(path.join(dir, "CLAUDE.md"), Report.claudeFile);
+      }), { concurrency: 8, discard: true });
     const agents = path.join(root, "AGENTS.md");
     const current = yield* fs.readFileString(agents);
     yield* fs.writeFileString(agents, Report.withTree(current, minekube));
-    return yield* Console.log(`Wrote the tree in AGENTS.md and ${files.length} READMEs, for the blocks built so far`);
+    return yield* Console.log(`Wrote the tree in AGENTS.md and the briefs of ${folders.length} folders`);
   }
   if (Array.contains(process.argv, "--json")) {
     const json = yield* Schema.encodeEffect(Schema.fromJsonString(Document))({

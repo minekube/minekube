@@ -40,17 +40,16 @@ test("the build order puts everything after what it needs", () =>
     expect(late).toEqual([]);
   })));
 
-test("every block built so far has the README the graph generates", () =>
+test("every block's folder has its brief in AGENTS.md, as the graph generates it, and a CLAUDE.md that imports it", () =>
   Effect.runPromise(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const root = new URL("../..", import.meta.url).pathname;
-    const built = yield* Effect.filter(Report.scaffold(minekube), (file) => fs.exists(`${root}${String.replace("/README.md", "")(file.path)}`), { concurrency: 8 });
-    const stale = yield* Effect.filter(built, (file) =>
-      fs.readFileString(`${root}${file.path}`).pipe(
-        Effect.map((content) => content !== file.content),
+    const stale = yield* Effect.filter(Report.scaffold(minekube), ({ folder, brief }) =>
+      Effect.all([fs.readFileString(`${root}${folder}/AGENTS.md`), fs.readFileString(`${root}${folder}/CLAUDE.md`)], { concurrency: 2 }).pipe(
+        Effect.map(([agents, claude]) => Report.agentsFile(Option.some(agents), brief) !== agents || !String.includes(Report.briefMarkers.start)(agents) || claude !== Report.claudeFile),
         Effect.orElseSucceed(() => true),
       ), { concurrency: 8 });
-    expect(Array.map(stale, (file) => file.path)).toEqual([]);
+    expect(Array.map(stale, ({ folder }) => folder)).toEqual([]);
   }).pipe(Effect.provide(BunServices.layer))));
 
 test("packages are named as Effect names its own, and no two share a name", () =>

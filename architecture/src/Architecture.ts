@@ -44,6 +44,8 @@ export type Conflict<N extends Nodes> = {
 }[IdsOf<N, "Decision">];
 
 export interface Spec<N extends Nodes> {
+  /** The commit of the old tree that blocks of `Old` origin come back from. */
+  readonly oldTree: string;
   readonly nodes: N & Selections<N>;
   /** What each block needs. Only downward or within its layer: the checker refuses the rest. */
   readonly uses: { readonly [I in IdsOf<N, "Block">]?: ReadonlyArray<UsableBy<N, I>> };
@@ -61,6 +63,8 @@ export interface Spec<N extends Nodes> {
 
 /** A checked spec, built: its nodes by id, its edges, and Effect graphs over them. */
 export interface Architecture<N extends Nodes = Nodes> {
+  /** The commit of the old tree that blocks of `Old` origin come back from. */
+  readonly oldTree: string;
   readonly nodes: N;
   readonly entries: ReadonlyArray<Model.Entry>;
   readonly edges: ReadonlyArray<Model.Edge>;
@@ -87,7 +91,7 @@ const triggered = (table: Readonly<Record<string, Table | undefined>>): Array<Mo
 const dependency = (relation: Model.Relation) => relation._tag === "Uses" || relation._tag === "Realizes";
 
 /** Builds the graphs of any nodes and edges. */
-const fromParts = <N extends Nodes>(nodes: N, edges: ReadonlyArray<Model.Edge>): Architecture<N> => {
+const fromParts = <N extends Nodes>(oldTree: string, nodes: N, edges: ReadonlyArray<Model.Edge>): Architecture<N> => {
   const entries = Array.map(Record.toEntries<string, Model.Node>(nodes), ([id, node]): Model.Entry => ({ id, node }));
   const index = new Map<string, Graph.NodeIndex>();
   const build = (keep: (relation: Model.Relation) => boolean) =>
@@ -102,12 +106,12 @@ const fromParts = <N extends Nodes>(nodes: N, edges: ReadonlyArray<Model.Edge>):
   // Both graphs add every node in the same order, so one index serves both.
   const dependencies = build(dependency);
   const whole = build(() => true);
-  return { nodes, entries, edges, dependencies, whole, index };
+  return { oldTree, nodes, entries, edges, dependencies, whole, index };
 };
 
 /** Builds the graph of a spec the checker accepted. */
 export const make = <const N extends Nodes>(spec: Spec<N>): Architecture<N> =>
-  fromParts<N>(spec.nodes, [
+  fromParts<N>(spec.oldTree, spec.nodes, [
     ...pairs(spec.uses, Model.Uses.make({})),
     ...pairs(spec.realizes, Model.Realizes.make({})),
     ...pairs(spec.governs, Model.Governs.make({})),
@@ -162,5 +166,5 @@ export const select: {
   const nodes = Record.map(architecture.nodes, (node, id): Model.Node =>
     id === decision && node._tag === "Decision" ? { ...node, selected: { option, why: "what if", settled: false } } : node
   );
-  return fromParts(nodes, architecture.edges);
+  return fromParts(architecture.oldTree, nodes, architecture.edges);
 });
