@@ -5,15 +5,10 @@ One binary for everything that is not a game: edge, host agent, name resolution,
 
 - **Layer:** 1, runtimes. Runs on rust.
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/platform/relay`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Key (`key`) (a primitive), Connection (`connection`) (a primitive), Domain (`domain`) (a primitive), Edge (`edge`) (a primitive), Bundle (`bundle`) (a primitive), Blobs (`blobs`) (`crates/node/src/blobs.rs`), Gossip (`gossip`) (`crates/node/src/gossip.rs`), Host agent (`hostAgent`) (`packages/host`), Bundle channels (`channels`) (`runtimes/channels`). Anything else is a change to the graph first.
+- **May use only:** Key (`key`) (a primitive), Connection (`connection`) (a primitive), Domain (`domain`) (a primitive), Edge (`edge`) (a primitive), Bundle (`bundle`) (a primitive), Rust core (`rustCore`) (`crates/minekube`), iroh-blobs (`blobs`) (the package `iroh-blobs`), iroh-gossip (`gossip`) (the package `iroh-gossip`), Host agent (`hostAgent`) (`packages/host`). Anything else is a change to the graph first.
 - **Used by:** mk (`cli`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Join by name (`joinByName`), Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Self-host the stack (`selfHost`), Federation (`federation`), Minekube as a service (`minekubeService`).
 - **Governed by:** How do two machines connect? (`iroh`), How is the tree laid out, and what is a package? (`treeLayout`), How does the non-game part of the stack ship? (`oneBinary`), How does an edge that serves any domain resist abuse? (`edgeAbuse`).
-- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), How does the non-game part of the stack ship? (`oneBinary`), How fine are a bundle's rights? (`rightsGranularity`), GraalJS sandboxes only its default ECMAScript version; bundles target esnext. Which gives? (`sandboxEsVersion`), How are foreign bundles isolated? (`sandboxLevels`), How does a third-party feature reach a server? (`serviceChannels`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
-
-## Modules
-
-- `blobs.rs`: Blobs (`blobs`). Content-addressed transfer (iroh-blobs): bundles, worlds, recordings, from whoever has them.
-- `gossip.rs`: Gossip (`gossip`). Topics over iroh-gossip: presence, joinable games, bundle channels.
+- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), How does the non-game part of the stack ship? (`oneBinary`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 <!-- /brief -->
 Notes for this folder, by hand.

@@ -6,9 +6,9 @@ A party per key: an aggregate whose members are a view, and whose size limit is 
 - **Package:** `@minekube/parties` (`services/parties`)
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** written new; nothing comes back from the old tree.
-- **May use only:** Statements (`statements`) (`packages/minekube/src/Statement.ts`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`), Transfer and origin (`transferOrigin`) (`packages/platform/paper/src/PaperTransfer.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
+- **May use only:** Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`), Transfer (`transfer`) (`packages/minekube/src/Transfer.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
 - **Used by:** Hub (`hub`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Live from the laptop (`devLive`), Login by joining (`login`), Parties across networks (`partiesFeature`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
-- **Governed by:** How is our TypeScript written? (`useEffect`), How is a service's durable state written: accounts, parties, the directory, the scheduler? (`durableState`), How is the tree laid out, and what is a package? (`treeLayout`), Who decides where a player may go: the player, or the network they are in? (`playerFreedom`).
+- **Governed by:** How is our TypeScript written? (`useEffect`), How is a service's durable state written: IAM, parties, subdomains, hosting? (`durableState`), How is the tree laid out, and what is a package? (`treeLayout`), Who decides where a player may go: the player, or the network they are in? (`playerFreedom`).
 - **Status:** waits on Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 <!-- /brief -->

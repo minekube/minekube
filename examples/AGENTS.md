@@ -5,9 +5,9 @@ Games and backends to copy.
 
 - **Layer:** 4, stacks. Runs on graaljs, workers.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `examples`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Paper platform (`sdkPaper`) (`packages/platform/paper`), Velocity platform (`sdkVelocity`) (`packages/platform/velocity`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`), Alchemy config (`alchemy`) (`packages/alchemy`). Anything else is a change to the graph first.
+- **May use only:** Paper platform (`platformPaper`) (`packages/platform/paper`), Velocity platform (`platformVelocity`) (`packages/platform/velocity`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`), Alchemy config (`alchemy`) (`packages/alchemy`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Docs and examples (`docs`).
 - **Governed by:** How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
-- **Status:** waits on RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
+- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
 <!-- /brief -->

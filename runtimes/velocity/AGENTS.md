@@ -5,9 +5,9 @@ The runtime as a Velocity plugin, for proxy bundles.
 
 - **Layer:** 1, runtimes. Runs on jvm.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `apps/runtimes/velocity`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`), Connector (`connector`) (`crates/connector`, `crates/connect-wire`), Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
-- **Used by:** Velocity platform (`sdkVelocity`).
+- **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`), JVM connector (`jvmConnector`) (`crates/jvm`), Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
+- **Used by:** Velocity platform (`platformVelocity`).
 - **Serves:** Proxy bundles (`proxyBundles`), Docs and examples (`docs`).
 - **Governed by:** What may the JVM side contain? (`mechanismOnly`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 <!-- /brief -->

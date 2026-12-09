@@ -6,7 +6,7 @@ Who is where and what is joinable, over gossip.
 - **Package:** `@minekube/presence` (`services/presence`)
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** written new; nothing comes back from the old tree.
-- **May use only:** Gossip (`gossip`) (`crates/node/src/gossip.rs`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`). Anything else is a change to the graph first.
+- **May use only:** iroh-gossip (`gossip`) (the package `iroh-gossip`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`). Anything else is a change to the graph first.
 - **Used by:** Hub (`hub`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Live from the laptop (`devLive`), Login by joining (`login`), Joinable (`joinable`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), How is the tree laid out, and what is a package? (`treeLayout`), How do bundles travel and presence spread? (`blobsAndGossip`).

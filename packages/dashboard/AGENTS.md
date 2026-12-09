@@ -6,7 +6,7 @@ The web tools: an Effect UI app.
 - **Package:** `@minekube/dashboard` (`packages/dashboard`)
 - **Layer:** 3, services and clients. Runs on browser.
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/platform/web`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** View (`view`) (`packages/view`), Public HTTP API (`publicApi`) (`services/api`). Anything else is a change to the graph first.
+- **May use only:** Renderer (`renderer`) (`packages/renderer`), Public HTTP API (`publicApi`) (`services/api`). Anything else is a change to the graph first.
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`).

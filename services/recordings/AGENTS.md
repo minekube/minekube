@@ -6,7 +6,7 @@ Recordings and worlds as blobs; viewers subscribe.
 - **Package:** `@minekube/recordings` (`services/recordings`)
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** written new; nothing comes back from the old tree.
-- **May use only:** Blobs (`blobs`) (`crates/node/src/blobs.rs`), Gossip (`gossip`) (`crates/node/src/gossip.rs`), Core (`sdkRuntime`) (`packages/minekube`). Anything else is a change to the graph first.
+- **May use only:** iroh-blobs (`blobs`) (the package `iroh-blobs`), iroh-gossip (`gossip`) (the package `iroh-gossip`), Core (`core`) (`packages/minekube`). Anything else is a change to the graph first.
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Live view and recordings (`liveView`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), How is the tree laid out, and what is a package? (`treeLayout`), How do bundles travel and presence spread? (`blobsAndGossip`).

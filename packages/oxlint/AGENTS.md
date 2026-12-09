@@ -6,7 +6,7 @@ Lint rules for bundles: Java.type at top level, no package objects.
 - **Package:** `@minekube/oxlint` (`packages/oxlint`)
 - **Layer:** 2, libraries. Runs on bun.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/sdk/oxlint`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Core (`sdkRuntime`) (`packages/minekube`). Anything else is a change to the graph first.
+- **May use only:** Core (`core`) (`packages/minekube`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Strict checks (`strictChecks`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), How is the tree laid out, and what is a package? (`treeLayout`).

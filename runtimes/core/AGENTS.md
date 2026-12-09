@@ -6,8 +6,13 @@ GraalJS in the server: one context per bundle, load and swap on save, JS kept on
 - **Layer:** 1, runtimes. Runs on jvm.
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/runtimes/core/src/main`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Bundle (`bundle`) (a primitive). Anything else is a change to the graph first.
-- **Used by:** Bundle rights (`bundleRights`), Worker platform (`workerPlatform`), Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`), Client runtime (Fabric) (`fabricRuntime`), Core (`sdkRuntime`).
-- **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Client bundles (`clientBundles`), Hot reload (`hotReload`), Tests without a server (`storyTests`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Parties across networks (`partiesFeature`), Return (`returnTrip`), Features as subscriptions (`serviceBundles`), Isolated bundles (`isolation`), Heavy work off the tick (`offTick`), Live view and recordings (`liveView`), Self-host the stack (`selfHost`), Federation (`federation`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Strict checks (`strictChecks`).
+- **Used by:** Permissions (`permissions`), Worker platform (`workerPlatform`), Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`), Fabric runtime (`fabricRuntime`), Core (`core`).
+- **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Client bundles (`clientBundles`), Hot reload (`hotReload`), Tests without a server (`storyTests`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Features as subscriptions (`serviceBundles`), Isolated bundles (`isolation`), Heavy work off the tick (`offTick`), Live view and recordings (`liveView`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Strict checks (`strictChecks`).
 - **Governed by:** What may the JVM side contain? (`mechanismOnly`), Which JavaScript engine runs bundles in a server? (`graalJs`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`).
+
+## Modules
+
+- `Permissions.kt`: Permissions (`permissions`). A bundle's manifest names its permissions; the runtime gives its context only the Java methods they allow (GraalJS CONSTRAINED, allowlist generated).
+- `Workers.kt`: Worker platform (`workerPlatform`). Effect's WorkerPlatform and WorkerRunnerPlatform for GraalJS: another context of the same bundle on its own thread, messages between.
 <!-- /brief -->

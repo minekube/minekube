@@ -6,13 +6,9 @@ Paper's native API for games, with Effect.
 - **Package:** `@minekube/platform-paper` (`packages/platform/paper`)
 - **Layer:** 2, libraries. Runs on graaljs.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/sdk/paper`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Core (`sdkRuntime`) (`packages/minekube`), Paper runtime (`paperRuntime`) (`runtimes/paper`), Platform types (`platformTypes`) (`packages/types/paper`, `packages/types/minestom`, `packages/types/velocity`, `packages/types/minecraft`). Anything else is a change to the graph first.
-- **Used by:** Transfer and origin (`transferOrigin`), Examples (`examples`).
-- **Serves:** Paper games (`paperGames`), Live from the laptop (`devLive`), Login by joining (`login`), Parties across networks (`partiesFeature`), Return (`returnTrip`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
+- **May use only:** Core (`core`) (`packages/minekube`), Paper runtime (`paperRuntime`) (`runtimes/paper`), Platform types (`platformTypes`) (`packages/types/paper`, `packages/types/minestom`, `packages/types/velocity`, `packages/types/minecraft`). Anything else is a change to the graph first.
+- **Used by:** Examples (`examples`).
+- **Serves:** Paper games (`paperGames`), Docs and examples (`docs`).
 - **Governed by:** How do games reach their platform? (`nativeApi`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`).
-
-## Modules
-
-- `PaperTransfer.ts`: Transfer and origin (`transferOrigin`). Transfer a player with a signed origin in a cookie, so the target can offer a way back.
+- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 <!-- /brief -->

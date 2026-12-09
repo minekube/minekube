@@ -7,13 +7,15 @@ What every runtime gives a bundle: Bundle, Mount, Jvm.attempt, Recording, Story 
 - **Layer:** 2, libraries. Runs on graaljs, bun.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/sdk/runtime`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`). Anything else is a change to the graph first.
-- **Used by:** Paper platform (`sdkPaper`), Minestom platform (`sdkMinestom`), Velocity platform (`sdkVelocity`), Client platform (`sdkClient`), Lint rules (`lint`), Recordings (`recordings`), mk (`cli`).
-- **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Client bundles (`clientBundles`), Hot reload (`hotReload`), Tests without a server (`storyTests`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Parties across networks (`partiesFeature`), Return (`returnTrip`), Heavy work off the tick (`offTick`), Live view and recordings (`liveView`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Strict checks (`strictChecks`).
+- **Used by:** Paper platform (`platformPaper`), Minestom platform (`platformMinestom`), Velocity platform (`platformVelocity`), Client platform (`platformClient`), Lint rules (`lint`), Recordings (`recordings`), mk (`cli`).
+- **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Client bundles (`clientBundles`), Hot reload (`hotReload`), Tests without a server (`storyTests`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Heavy work off the tick (`offTick`), Live view and recordings (`liveView`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Strict checks (`strictChecks`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`).
 
 ## Modules
 
 - `RpcIroh.ts`: RPC over iroh (`rpcIroh`). RpcClient and RpcServer protocols over an iroh connection with an ALPN per group.
-- `Statement.ts`: Statements (`statements`). Issue, chain and verify statements offline, in TypeScript.
+- `Capability.ts`: Capabilities (`capabilities`). Issue, narrow and verify capabilities offline, in TypeScript.
+- `Release.ts`: Releases (`release`). A release says a domain runs hash H, signed, and names the release before it: a chain, as git's. History is the chain in blobs; a rollback is a new release of an old hash.
+- `Transfer.ts`: Transfer (`transfer`). The cookie a transfer carries: a capability naming the player, where they came from and the way back, built and checked without a platform; a game stores it and transfers through its platform's own API.
 <!-- /brief -->

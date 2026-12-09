@@ -6,8 +6,8 @@ Starts servers and bundles on request, within the grants its owner signed, on a 
 - **Package:** `@minekube/host` (`packages/host`)
 - **Layer:** 1, runtimes. Runs on bun.
 - **Origin:** reworked from the old tree at `3283cc0a`: `packages/hosts/host`, `packages/hosts/kubernetes`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Key (`key`) (a primitive), Capability (`statement`) (a primitive), Bundle (`bundle`) (a primitive). Anything else is a change to the graph first.
-- **Used by:** mk node (`node`), FreeTier policy (`freeTier`), GrantAll policy (`grantAll`), Hosting (`scheduler`).
+- **May use only:** Key (`key`) (a primitive), Capability (`capability`) (a primitive), Bundle (`bundle`) (a primitive). Anything else is a change to the graph first.
+- **Used by:** mk node (`node`), FreeTier policy (`freeTier`), Hosting (`hosting`).
 - **Serves:** Join by name (`joinByName`), Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Self-host the stack (`selfHost`), Federation (`federation`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), Which JavaScript runtime and package manager for tools? (`useBun`), Whose game servers does Minekube run? (`noUserServers`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** waits on Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).

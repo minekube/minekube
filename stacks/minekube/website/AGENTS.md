@@ -5,7 +5,7 @@ The website and docs.
 
 - **Layer:** 4, stacks. Runs on workers.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `apps/platform/website`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** View (`view`) (`packages/view`). Anything else is a change to the graph first.
+- **May use only:** Renderer (`renderer`) (`packages/renderer`). Anything else is a change to the graph first.
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Governed by:** Where does Minekube's own deployment live? (`ownArea`), How is the tree laid out, and what is a package? (`treeLayout`).

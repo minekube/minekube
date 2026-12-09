@@ -6,14 +6,13 @@ Which host runs which instance, by the grants hosts signed.
 - **Package:** `@minekube/hosting` (`services/hosting`)
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/platform/api/src/Instances.ts`, `apps/platform/api/src/Managed.ts`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Host agent (`hostAgent`) (`packages/host`), Statements (`statements`) (`packages/minekube/src/Statement.ts`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
+- **May use only:** Host agent (`hostAgent`) (`packages/host`), Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
 - **Used by:** Public HTTP API (`publicApi`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
-- **Governed by:** How is our TypeScript written? (`useEffect`), Whose game servers does Minekube run? (`noUserServers`), How is a service's durable state written: accounts, parties, the directory, the scheduler? (`durableState`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Governed by:** How is our TypeScript written? (`useEffect`), Whose game servers does Minekube run? (`noUserServers`), How is a service's durable state written: IAM, parties, subdomains, hosting? (`durableState`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** waits on RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 
 ## Modules
 
-- `FreeTier.ts`: FreeTier policy (`freeTier`). A host grants networks that want it a free allowance, per account, by its own rules. Off on Minekube's hosts.
-- `GrantAll.ts`: GrantAll policy (`grantAll`). A host that grants every network that uses it: the local dev host.
+- `FreeTier.ts`: FreeTier policy (`freeTier`). A host grants domains that want it a free allowance, per account, by its own rules. Off on Minekube's hosts. Granting everything (the local dev host) is a one-line policy beside it.
 <!-- /brief -->
