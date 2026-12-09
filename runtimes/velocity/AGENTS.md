@@ -9,5 +9,5 @@ The runtime as a Velocity plugin, for proxy bundles.
 - **Used by:** Velocity platform (`platformVelocity`).
 - **Serves:** Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Governed by:** What may the JVM side contain? (`mechanismOnly`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), Which token format carries a capability? (`statementFormat`).
+- **Status:** waits on Which token format carries a capability? (`statementFormat`).
 <!-- /brief -->

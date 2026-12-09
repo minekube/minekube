@@ -155,6 +155,14 @@ export const minekube = Architecture.make({
       runs: ["jvm"],
       origin: { _tag: "New" }, at: ["runtimes/core/src/main/kotlin/com/minekube/runtime/Permissions.kt"],
     },
+    forwarding: {
+      _tag: "Block",
+      layer: 1,
+      title: "Forwarding",
+      what: "A server accepts players a proxy forwards when the proxy's key holds a capability its domain granted, in place of Velocity's shared secret; each runtime hooks it into its platform's login.",
+      runs: ["jvm"],
+      origin: { _tag: "New" }, at: ["runtimes/core/src/main/kotlin/com/minekube/runtime/Forwarding.kt"],
+    },
     workerPlatform: {
       _tag: "Block",
       layer: 1,
@@ -645,16 +653,18 @@ export const minekube = Architecture.make({
       source: "user 2026-12-09",
     },
 
-    // Decisions still open.
     edgeTerminates: {
       _tag: "Decision",
       question: "Does the edge only forward bytes, or speak Minecraft itself?",
+      selected: { option: "forward", why: "Any edge may serve any domain, so an edge must not see what players type; it stays version-independent and fast, and routing stays each domain's own Effect code.", settled: true },
       options: {
-        forward: { title: "Forward: route before login; after it, a domain's entry program holds the player", tradeoff: "If the entry program itself fails, the player is disconnected." },
+        forward: { title: "Forward: the edge reads the handshake, routes, and passes encrypted bytes; a domain's entry program terminates and holds the player, and may forward them to servers of other domains that accept its signed forwarding", tradeoff: "If an entry program's JVM fails unplanned, its players are disconnected." },
         terminate: { title: "Terminate: the edge does login and encryption, as Velocity or Gate, and holds the player across any failure, between domains too", tradeoff: "The edge must follow every Minecraft version and log players in; it is no longer a byte forwarder." },
       },
       source: "user 2026-12-09",
     },
+
+    // Decisions still open.
     playerFreedom: {
       _tag: "Decision",
       question: "Who decides where a player may go: the player, or the network they are in?",
@@ -757,6 +767,7 @@ export const minekube = Architecture.make({
     release: ["capabilities", "bundle"],
     storage: ["blobs", "gossip", "node", "capabilities", "rpcIroh"],
     entry: ["platformVelocity", "transfer", "capabilities", "presence"],
+    forwarding: ["runtimeCore", "capability"],
   },
 
   realizes: {
@@ -790,6 +801,7 @@ export const minekube = Architecture.make({
     docs: ["website", "examples"],
     strictChecks: ["lint"],
     stayConnected: ["rollout", "entry", "transfer", "platformVelocity", "runtimeCore"],
+    stayConnected: ["rollout", "entry", "transfer", "platformVelocity", "runtimeCore", "forwarding"],
   },
 
   governs: {
@@ -809,7 +821,7 @@ export const minekube = Architecture.make({
     ownArea: ["minekubeDeployment", "website"],
     namesInDns: ["domain", "subdomains", "rustCore"],
     durableState: ["durableStore", "iam", "parties", "subdomains", "hosting"],
-    treeLayout: ["node", "jvmConnector", "rustCore", "rollout", "runtimeCore", "typeGenerator", "permissions", "workerPlatform", "paperRuntime", "minestomRuntime", "velocityRuntime", "fabricRuntime", "hostAgent", "core", "platformPaper", "platformMinestom", "platformVelocity", "platformClient", "platformTypes", "renderer", "presence", "rpcIroh", "capabilities", "release", "oidcAdapter", "mojangAdapter", "transfer", "iam", "freeTier", "alchemy", "lint", "subdomains", "hosting", "parties", "storage", "dashboard", "cli", "minekubeDeployment", "entry", "hub", "website", "examples"],
+    treeLayout: ["node", "jvmConnector", "rustCore", "rollout", "runtimeCore", "typeGenerator", "permissions", "workerPlatform", "paperRuntime", "minestomRuntime", "velocityRuntime", "fabricRuntime", "hostAgent", "core", "platformPaper", "platformMinestom", "platformVelocity", "platformClient", "platformTypes", "renderer", "presence", "rpcIroh", "capabilities", "release", "oidcAdapter", "mojangAdapter", "transfer", "iam", "freeTier", "alchemy", "lint", "subdomains", "hosting", "parties", "storage", "dashboard", "cli", "minekubeDeployment", "entry", "hub", "website", "examples", "forwarding"],
     statementsInside: ["capability", "capabilities", "oidcAdapter", "mojangAdapter", "iam"],
     statementFormat: ["capability", "capabilities"],
     networkIsDomain: ["entry", "subdomains"],
@@ -827,6 +839,7 @@ export const minekube = Architecture.make({
     edgeAbuse: ["node"],
     sandboxEsVersion: ["permissions"],
     edgeTerminates: ["edge", "node", "entry"],
+    edgeTerminates: ["edge", "node", "entry", "forwarding"],
   },
 
   triggers: { durableState: { alchemyDomain: ["durableStore"] } },

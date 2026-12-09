@@ -9,5 +9,5 @@ What node and the JVM connector share: the edge's wire protocol (the Minecraft h
 - **Used by:** mk node (`node`), JVM connector (`jvmConnector`), Rollout (`rollout`).
 - **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Login by joining (`login`), Features as subscriptions (`serviceBundles`), Live view and recordings (`liveView`), Self-host the stack (`selfHost`), Federation (`federation`), Hub (`hubFeature`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Governed by:** How do two machines connect? (`iroh`), How does a domain resolve to its root key? (`namesInDns`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), Which token format carries a capability? (`statementFormat`).
+- **Status:** waits on Which token format carries a capability? (`statementFormat`).
 <!-- /brief -->

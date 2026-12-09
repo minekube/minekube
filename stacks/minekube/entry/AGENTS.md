@@ -9,5 +9,5 @@ Our domains' entry program: a Velocity proxy bundle the edge connects first. It 
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Stay connected (`stayConnected`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is the tree laid out, and what is a package? (`treeLayout`), What is a network? (`networkIsDomain`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`).
-- **Status:** waits on Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`).
+- **Status:** waits on Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`).
 <!-- /brief -->

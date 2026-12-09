@@ -10,5 +10,5 @@ Starts servers and bundles on request, within the grants its owner signed, on a 
 - **Used by:** FreeTier policy (`freeTier`), Hosting (`hosting`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), Which JavaScript runtime and package manager for tools? (`useBun`), Whose game servers does Minekube run? (`noUserServers`), How is the tree laid out, and what is a package? (`treeLayout`), How does the non-game part of the stack ship? (`oneBinary`).
-- **Status:** waits on How does an edge that serves any domain resist abuse? (`edgeAbuse`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), Which token format carries a capability? (`statementFormat`).
+- **Status:** waits on How does an edge that serves any domain resist abuse? (`edgeAbuse`), Which token format carries a capability? (`statementFormat`).
 <!-- /brief -->

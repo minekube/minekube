@@ -9,7 +9,7 @@ A game server's own iroh endpoint and key, loaded into its JVM as a native libra
 - **Used by:** Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`).
 - **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Governed by:** How do two machines connect? (`iroh`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), Which token format carries a capability? (`statementFormat`).
+- **Status:** waits on Which token format carries a capability? (`statementFormat`).
 
 ## Modules
 
