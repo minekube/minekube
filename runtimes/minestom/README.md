@@ -8,5 +8,5 @@ The runtime on Minestom.
 - **Uses:** Runtime core (`runtimeCore`), Connector (`connector`), Type generator (`typeGenerator`).
 - **Used by:** @minekube/minestom (`sdkMinestom`).
 - **Serves:** Minestom games (`minestomGames`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
-- **Governed by:** What may the JVM side contain? (`mechanismOnly`).
-- **Status:** buildable now; not built yet.
+- **Governed by:** What may the JVM side contain? (`mechanismOnly`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`); not built yet.

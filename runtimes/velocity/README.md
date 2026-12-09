@@ -8,5 +8,5 @@ The runtime as a Velocity plugin, for proxy bundles.
 - **Uses:** Runtime core (`runtimeCore`), Connector (`connector`), Type generator (`typeGenerator`).
 - **Used by:** @minekube/velocity (`sdkVelocity`).
 - **Serves:** Proxy bundles (`proxyBundles`), Docs and examples (`docs`).
-- **Governed by:** What may the JVM side contain? (`mechanismOnly`).
-- **Status:** buildable now; not built yet.
+- **Governed by:** What may the JVM side contain? (`mechanismOnly`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`); not built yet.

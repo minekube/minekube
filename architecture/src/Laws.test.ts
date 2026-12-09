@@ -13,7 +13,7 @@ const nodes = {
   rule: { _tag: "Principle", title: "Rule", statement: "s", source: "test" },
   key: { _tag: "Primitive", title: "Key", what: "w" },
   runtime: { _tag: "Block", layer: 1, title: "Runtime", what: "w", runs: ["jvm"], origin: { _tag: "New" }, at: ["runtimes/runtime"] },
-  service: { _tag: "Block", layer: 3, title: "Service", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["apps/service"] },
+  service: { _tag: "Block", layer: 3, title: "Service", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["services/service"] },
   play: { _tag: "Feature", title: "Play", story: "s" },
   choice: decided,
 } as const;
@@ -42,8 +42,8 @@ test("a cycle breaks acyclic, and check fails with it", () =>
     const cyclic = Architecture.make({
       nodes: {
         key: { _tag: "Primitive", title: "Key", what: "w" },
-        a: { _tag: "Block", layer: 2, title: "A", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["sdks/a"] },
-        b: { _tag: "Block", layer: 2, title: "B", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["sdks/b"] },
+        a: { _tag: "Block", layer: 2, title: "A", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["packages/a"] },
+        b: { _tag: "Block", layer: 2, title: "B", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["packages/b"] },
         play: { _tag: "Feature", title: "Play", story: "s" },
         choice: decided,
       },
@@ -62,7 +62,7 @@ test("a cycle breaks acyclic, and check fails with it", () =>
 test("a block no feature needs breaks minimal; an ungoverned one breaks accountable", () =>
   Effect.runPromise(Effect.sync(() => {
     const extra = Architecture.make({
-      nodes: { ...nodes, unused: { _tag: "Block", layer: 2, title: "Unused", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["sdks/unused"] } },
+      nodes: { ...nodes, unused: { _tag: "Block", layer: 2, title: "Unused", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["packages/unused"] } },
       uses: { runtime: ["key"], service: ["runtime"] },
       realizes: { play: ["service"] },
       governs: { choice: ["key", "runtime", "service"] },
@@ -76,7 +76,7 @@ test("a block no feature needs breaks minimal; an ungoverned one breaks accounta
 test("a block an option requires is lawful while the option is selected, and unused once another is", () =>
   Effect.runPromise(Effect.sync(() => {
     const triggered = Architecture.make({
-      nodes: { ...nodes, extra: { _tag: "Block", layer: 2, title: "Extra", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["sdks/extra"] } },
+      nodes: { ...nodes, extra: { _tag: "Block", layer: 2, title: "Extra", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["packages/extra"] } },
       uses: { runtime: ["key"], service: ["runtime"], extra: ["key"] },
       realizes: { play: ["service"] },
       governs: { choice: ["key", "runtime", "service"] },
@@ -94,7 +94,7 @@ test("a feature on nothing that runs breaks grounded", () =>
   Effect.runPromise(Effect.sync(() => {
     const floating = Architecture.make({
       nodes: {
-        idea: { _tag: "Block", layer: 3, title: "Idea", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["apps/idea"] },
+        idea: { _tag: "Block", layer: 3, title: "Idea", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["services/idea"] },
         play: { _tag: "Feature", title: "Play", story: "s" },
         choice: decided,
       },

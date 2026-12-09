@@ -8,5 +8,5 @@ The runtime as a Paper plugin.
 - **Uses:** Runtime core (`runtimeCore`), Connector (`connector`), Type generator (`typeGenerator`).
 - **Used by:** @minekube/paper (`sdkPaper`).
 - **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Live from the laptop (`devLive`), Login by joining (`login`), Parties across networks (`partiesFeature`), Return (`returnTrip`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Governed by:** What may the JVM side contain? (`mechanismOnly`).
-- **Status:** buildable now; not built yet.
+- **Governed by:** What may the JVM side contain? (`mechanismOnly`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`); not built yet.

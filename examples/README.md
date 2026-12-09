@@ -8,5 +8,5 @@ Games and backends to copy.
 - **Uses:** @minekube/paper (`sdkPaper`), @minekube/velocity (`sdkVelocity`), RPC over iroh (`rpcIroh`), @minekube/alchemy (`alchemy`).
 - **Used by:** nothing.
 - **Serves:** Docs and examples (`docs`).
-- **Governed by:** How is a game's logic written? (`effectUi`), How do Commands call services? (`uiRpc`).
-- **Status:** waits on How does a name resolve to a key? (`namesInDns`), How is a statement revoked before it runs out? (`revocation`), RPC or REST? (`rpcInsideHttpOutside`), How is trust expressed inside the system? (`statementsInside`), How do Commands call services? (`uiRpc`); not built yet.
+- **Governed by:** How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
+- **Status:** waits on How does a name resolve to a key? (`namesInDns`), How is a statement revoked before it runs out? (`revocation`), RPC or REST? (`rpcInsideHttpOutside`), How is trust expressed inside the system? (`statementsInside`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`); not built yet.

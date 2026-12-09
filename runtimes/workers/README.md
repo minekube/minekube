@@ -8,5 +8,5 @@ Effect's WorkerPlatform and WorkerRunnerPlatform for GraalJS: another context of
 - **Uses:** Runtime core (`runtimeCore`).
 - **Used by:** nothing.
 - **Serves:** Heavy work off the tick (`offTick`).
-- **Governed by:** How does heavy work leave the tick? (`effectWorkers`).
-- **Status:** waits on How does heavy work leave the tick? (`effectWorkers`); not built yet.
+- **Governed by:** How is the tree laid out, and what is a package? (`treeLayout`), How does heavy work leave the tick? (`effectWorkers`).
+- **Status:** waits on How does heavy work leave the tick? (`effectWorkers`), How is the tree laid out, and what is a package? (`treeLayout`); not built yet.

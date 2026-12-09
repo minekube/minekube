@@ -153,42 +153,55 @@ export const superseded: Law = {
   },
 };
 
-/** The folders of the tree each layer's blocks live in. */
+/** The folders each layer's blocks may live in. */
 export const folders: Readonly<Record<Model.Layer, ReadonlyArray<string>>> = {
   0: [],
-  1: ["crates", "runtimes"],
-  2: ["sdks"],
-  3: ["apps"],
-  4: ["deployments", "website", "examples"],
+  1: ["crates", "runtimes", "packages"],
+  2: ["packages"],
+  3: ["services", "packages"],
+  4: ["deployments", "examples"],
 };
+
+/** The folders only code of one place may live in: Rust in crates, Kotlin and Java in runtimes. */
+const only: ReadonlyArray<readonly [string, Model.Place]> = [["crates", "rust"], ["runtimes", "jvm"]];
 
 /** Whether `path` is `folder` or inside it. */
 const within = (path: string, folder: string) => path === folder || String.startsWith(`${folder}/`)(path);
 
-/** A block of ours has a place in the tree, in a folder of its layer; a package someone else publishes has none. */
+/** A block of ours has a place in the tree, in a folder of its layer and its language; an external package has none. */
 export const placed: Law = {
   name: "placed",
-  says: "A block of ours lives in a folder of its layer (crates or runtimes, sdks, apps, deployments); an external package has no place.",
+  says: "A block of ours lives in a folder of its layer, Rust only in crates and the JVM only in runtimes; an external package has no place.",
   violations: (architecture) =>
     Array.flatMap(architecture.entries, ({ id, node }) => {
       if (node._tag !== "Block") return [];
       if (node.origin._tag === "External") return node.at === undefined ? [] : [violation("placed", id, "an external package has no place in the tree")];
       if (node.at === undefined) return [violation("placed", id, "has no place in the tree")];
-      return Array.map(
-        Array.filter(node.at, (path) => !Array.some(folders[node.layer], (folder) => within(path, folder))),
-        (path) => violation("placed", id, `lives at ${path}, outside ${Array.join(folders[node.layer], ", ")}`),
-      );
+      return Array.flatMap(node.at, (path) => {
+        if (!Array.some(folders[node.layer], (folder) => within(path, folder))) {
+          return [violation("placed", id, `lives at ${path}, outside ${Array.join(folders[node.layer], ", ")}`)];
+        }
+        const wrong = Array.filter(only, ([folder, place]) => within(path, folder) && !Array.contains(node.runs, place));
+        return Array.map(wrong, ([folder, place]) => violation("placed", id, `lives in ${folder}, which holds ${place} code only`));
+      });
     }),
 };
 
-/** No two blocks share a place. */
+/** No two blocks share a place; one inside another's is a module of it, of its layer or below. */
 export const distinct: Law = {
   name: "distinct",
-  says: "No two blocks share a place, and none lives inside another's.",
+  says: "No two blocks share a place; a block inside another's folder is a module of it, of its layer or below.",
   violations: (architecture) => {
-    const places = Array.flatMap(architecture.entries, ({ id, node }) => (node._tag === "Block" && node.at !== undefined ? Array.map(node.at, (path) => ({ id, path })) : []));
-    return Array.flatMap(places, (a) =>
-      Array.flatMap(places, (b) => (a.id < b.id && (within(a.path, b.path) || within(b.path, a.path)) ? [violation("distinct", `${a.id}, ${b.id}`, `${a.path} and ${b.path} overlap`)] : []))
+    const places = Array.flatMap(architecture.entries, ({ id, node }) =>
+      node._tag === "Block" && node.at !== undefined ? Array.map(node.at, (path) => ({ id, path, layer: node.layer })) : []
+    );
+    return Array.flatMap(places, (outer) =>
+      Array.flatMap(places, (inner) => {
+        if (outer.id === inner.id) return [];
+        if (outer.path === inner.path) return outer.id < inner.id ? [violation("distinct", `${outer.id}, ${inner.id}`, `both live at ${outer.path}`)] : [];
+        if (!within(inner.path, outer.path) || inner.layer <= outer.layer) return [];
+        return [violation("distinct", inner.id, `a layer-${inner.layer} module inside ${outer.id}, of layer ${outer.layer}`)];
+      })
     );
   },
 };
