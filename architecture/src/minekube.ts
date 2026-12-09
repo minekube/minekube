@@ -701,11 +701,13 @@ export const minekube = Architecture.make({
       _tag: "Decision",
       question: "How does an edge that serves any domain resist abuse?",
       options: {
-        rateLimits: { title: "Rate limits per domain and key" },
-        proofOfWork: { title: "Proof of work" },
-        allowlists: { title: "Allowlists per edge operator" },
+        rateLimits: { title: "Mechanism in the edge, policy by its operator: limits per client IP (taken from the PROXY protocol of trusted upstreams), server list pings answered from a short cache per domain, positive and negative DNS caching, and limits per domain from an edge grant, a capability the edge's operator signs and the node checks offline; a domain without one gets the operator's default. Volumetric attacks are stopped in front of the edge by its provider's protection. The edge is stateless and one image, so any number run anywhere." },
+        proofOfWork: { title: "Proof of work", tradeoff: "Players use the vanilla client, which cannot do it." },
+        allowlists: { title: "Allowlists per edge operator", tradeoff: "A special case of edge grants with a closed default, not a concept of its own." },
       },
-      source: "proposal 2026-12-09",
+      selected: { option: "rateLimits", why: "Edges run wherever there is protection for Minecraft already (Hetzner, fly.io, OVH, Spectrum); the edge adds what only it can, and who may use it how much is its operator's grant, as hosts grant resources.", settled: true },
+      revisitWhen: "Before naming a provider as a place for edges, check that it passes raw TCP and UDP (Cloudflare Containers may take HTTP only).",
+      source: "user 2026-12-09",
     },
     sandboxEsVersion: {
       _tag: "Decision",
