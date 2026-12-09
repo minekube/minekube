@@ -10,7 +10,7 @@ Which host runs which instance, by the grants hosts signed.
 - **Used by:** Dashboard (`dashboard`), mk (`cli`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), Whose game servers does Minekube run? (`noUserServers`), How is a service's durable state written: IAM, parties, subdomains, hosting? (`durableState`), How is the tree laid out, and what is a package? (`treeLayout`), RPC or REST? (`rpcInsideHttpOutside`).
-- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`).
+- **Status:** waits on How does an edge that serves any domain resist abuse? (`edgeAbuse`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`).
 
 ## Modules
 

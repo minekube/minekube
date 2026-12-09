@@ -94,7 +94,7 @@ export const minekube = Architecture.make({
     domain: { _tag: "Primitive", title: "Domain", what: "A DNS name and everything under it (or a bare key, through pkarr). It resolves to its root key, which delegates to servers, bundles and roles: arena.example.net is a domain, lobby.arena.example.net is in it." },
     capability: { _tag: "Primitive", title: "Capability", what: "A signed token: a key grants another key what it may do in a domain, until when; whoever holds it can narrow it, and it is checked offline against the domain's root key. Who calls is not in it: the iroh connection proves that." },
     edge: { _tag: "Primitive", title: "Edge", what: "Takes a vanilla client's TCP connection, reads the hostname, resolves it to a key and opens an iroh stream. The only Minecraft-specific primitive." },
-    bundle: { _tag: "Primitive", title: "Bundle", what: "Code is its content hash. Running a name means a statement: name X runs hash Y." },
+    bundle: { _tag: "Primitive", title: "Bundle", what: "Code is its content hash, written as a digest (blake3:<hex>), the address iroh-blobs fetches it by. Running a domain means a release: domain X runs hash Y." },
 
     // Layer 1: runtimes and mechanism, where code runs.
     node: {
@@ -270,7 +270,7 @@ export const minekube = Architecture.make({
       _tag: "Block",
       layer: 3,
       title: "Storage",
-      what: "Keeps blobs available (pinning): bundles of releases, worlds, recordings, while those who made them are offline; and a gateway for what speaks no iroh (browsers, Workers) to blobs and gossip topics over HTTP.",
+      what: "Each domain's tracker and anchor: keeps blobs available (pinning) while those who made them are offline, names who else has them, and keeps the latest release and block list for whoever joins a topic late; a gateway gives what speaks no iroh (browsers, Workers) blobs over HTTP and topics as server-sent events.",
       runs: [ts],
       origin: { _tag: "New" }, at: ["services/storage"],
     },
@@ -604,11 +604,13 @@ export const minekube = Architecture.make({
       _tag: "Decision",
       question: "How do bundles travel and presence spread?",
       options: {
-        iroh: { title: "iroh-blobs and iroh-gossip." },
-        api: { title: "Our API and a database", tradeoff: "Central, and a cost per byte." },
+        iroh: { title: "iroh-blobs for data (BLAKE3, verified streaming, from the providers a release names) and iroh-gossip for signed messages (a topic per domain for releases, presence and block lists); storage is each domain's tracker and anchor, keeping blobs and the latest release and block list for whoever joins late." },
+        docs: { title: "iroh-docs for the latest state of a domain", tradeoff: "Whoever holds a namespace's secret writes all of it, which our capabilities do not fit; split out of iroh, off by default, a release candidate in 2026." },
+        api: { title: "Our API and a database (R2, Durable Objects), as the old tree", tradeoff: "Central, a cost per byte at ours, and a self-hoster needs Cloudflare or alike." },
       },
-      selected: { option: "iroh", why: "Content-addressed and peer-to-peer, from whoever has it.", settled: false },
-      source: "proposal 2026-12-09",
+      selected: { option: "iroh", why: "As n0 describes it: the downloader is given its providers, a tracker finds them; peer-to-peer and content-addressed, from whoever has it.", settled: true },
+      revisitWhen: "Kept open, not built: storage may later speak the OCI Distribution API beside iroh (the same bytes, a sha256 kept beside each BLAKE3, a release as a manifest, latest as a tag), so registries and their tools can carry bundles.",
+      source: "user 2026-12-09",
     },
     treeLayout: {
       _tag: "Decision",
