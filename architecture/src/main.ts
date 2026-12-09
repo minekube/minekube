@@ -46,13 +46,10 @@ const program = Effect.gen(function* () {
   if (Array.contains(process.argv, "--scaffold")) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const files = Report.scaffold(minekube);
-    for (const file of files) {
-      const at = path.join(root, file.path);
-      yield* fs.makeDirectory(path.dirname(at), { recursive: true });
-      yield* fs.writeFileString(at, file.content);
-    }
-    return yield* Console.log(`Wrote ${files.length} READMEs`);
+    // Only into folders that exist: a block's folder comes with its code, never empty ahead of it.
+    const files = yield* Effect.filter(Report.scaffold(minekube), (file) => fs.exists(path.join(root, path.dirname(file.path))), { concurrency: 8 });
+    yield* Effect.forEach(files, (file) => fs.writeFileString(path.join(root, file.path), file.content), { concurrency: 8, discard: true });
+    return yield* Console.log(`Wrote ${files.length} READMEs, for the blocks built so far`);
   }
   if (Array.contains(process.argv, "--json")) {
     const json = yield* Schema.encodeEffect(Schema.fromJsonString(Document))({

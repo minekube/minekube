@@ -40,11 +40,12 @@ test("the build order puts everything after what it needs", () =>
     expect(late).toEqual([]);
   })));
 
-test("every block's folder has the README the graph generates", () =>
+test("every block built so far has the README the graph generates", () =>
   Effect.runPromise(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const root = new URL("../..", import.meta.url).pathname;
-    const stale = yield* Effect.filter(Report.scaffold(minekube), (file) =>
+    const built = yield* Effect.filter(Report.scaffold(minekube), (file) => fs.exists(`${root}${String.replace("/README.md", "")(file.path)}`), { concurrency: 8 });
+    const stale = yield* Effect.filter(built, (file) =>
       fs.readFileString(`${root}${file.path}`).pipe(
         Effect.map((content) => content !== file.content),
         Effect.orElseSucceed(() => true),
