@@ -1,0 +1,29 @@
+{
+  "name": "minekube",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "workspaces": {
+    "packages": [
+      "architecture"
+    ],
+    "catalog": {
+      "effect": "4.2.1",
+      "@effect/platform-bun": "4.2.1"
+    }
+  },
+  "scripts": {
+    "check": "effect-tsgo --tsrs-lint oxlint --type-aware --type-check --disable-nested-config .",
+    "test": "bun test ./architecture",
+    "architecture": "bun architecture/src/main.ts"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.73.2",
+    "@types/bun": "1.4.5",
+    "effect": "catalog:",
+    "oxlint": "1.94.0",
+    "tsrs": "7.1.0-beta.tsrs3",
+    "typescript": "7.0.2"
+  }
+}

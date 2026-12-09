@@ -1,0 +1,82 @@
+/**
+ * Every principle of `minekube`: the ones a graph can check as laws, the rest marked for review.
+ */
+import { Array, Option } from "effect";
+import { closure, layerOf } from "./Architecture.ts";
+import type { Law, PrincipleLaws } from "./Laws.ts";
+import type { minekube } from "./minekube.ts";
+
+const noFeatureCodeOnJvm: Law = {
+  name: "noFeatureCodeOnJvm",
+  says: "Only layer-1 mechanism runs on the JVM.",
+  violations: (architecture) =>
+    Array.flatMap(architecture.entries, ({ id, node }) =>
+      node.kind === "block" && Array.contains(node.runs, "jvm") && node.layer !== 1
+        ? [{ law: "noFeatureCodeOnJvm", subject: id, detail: `runs on the JVM at layer ${node.layer}` }]
+        : []
+    ),
+};
+
+const primitivesNotPolicy: Law = {
+  name: "primitivesNotPolicy",
+  says: "A policy is a library or above (layer 2+), never a primitive or runtime.",
+  violations: (architecture) =>
+    Array.flatMap(architecture.entries, ({ id, node }) =>
+      node.kind === "block" && node.policy === true && node.layer < 2 ? [{ law: "primitivesNotPolicy", subject: id, detail: `a policy at layer ${node.layer}` }] : []
+    ),
+};
+
+const localLikeRemote: Law = {
+  name: "localLikeRemote",
+  says: "A service that runs on Workers also runs locally, on Bun.",
+  violations: (architecture) =>
+    Array.flatMap(architecture.entries, ({ id, node }) =>
+      node.kind === "block" && node.layer === 3 && Array.contains(node.runs, "workers") && !Array.contains(node.runs, "bun")
+        ? [{ law: "localLikeRemote", subject: id, detail: "runs on Workers only" }]
+        : []
+    ),
+};
+
+const oneCapabilityThreeSurfaces: Law = {
+  name: "oneCapabilityThreeSurfaces",
+  says: "An operator feature reaches a service, the CLI and the config surface.",
+  violations: (architecture) =>
+    Array.flatMap(architecture.entries, ({ id, node }) => {
+      if (node.kind !== "feature" || node.operator !== true) return [];
+      const needed = closure(architecture, id);
+      const has = (want: string) => Array.some(needed, (entry) => entry.id === want);
+      const service = Array.some(needed, (entry) => entry.node.kind === "block" && entry.node.layer === 3 && entry.id !== "cli" && entry.id !== "dashboard");
+      const missing = [...(has("cli") ? [] : ["the CLI"]), ...(has("alchemy") ? [] : ["the config surface"]), ...(service ? [] : ["a service"])];
+      return missing.length === 0 ? [] : [{ law: "oneCapabilityThreeSurfaces", subject: id, detail: `lacks ${Array.join(missing, ", ")}` }];
+    }),
+};
+
+const openSelfHostable: Law = {
+  name: "openSelfHostable",
+  says: "A core feature needs no service (layer 3) and no one's deployment (layer 4).",
+  violations: (architecture) =>
+    Array.flatMap(architecture.entries, ({ id, node }) => {
+      if (node.kind !== "feature" || node.core !== true) return [];
+      return Array.flatMap(closure(architecture, id), (needed) =>
+        Option.match(layerOf(needed.node), {
+          onNone: () => [],
+          onSome: (layer) => (layer >= 3 ? [{ law: "openSelfHostable", subject: id, detail: `needs ${needed.id}, at layer ${layer}` }] : []),
+        })
+      );
+    }),
+};
+
+export const principleLaws: PrincipleLaws<typeof minekube.nodes> = {
+  primitivesNotPolicy,
+  nativePlatformApi: "review",
+  everythingIsEffectCode: "review",
+  oneCapabilityThreeSurfaces,
+  localLikeRemote,
+  shortestFeedbackLoop: "review",
+  sameBaseAsEveryone: "review",
+  noFeatureCodeOnJvm,
+  smallStableCore: "review",
+  openSelfHostable,
+  networksAreData: "review",
+  deleteSuperseded: "review",
+};
