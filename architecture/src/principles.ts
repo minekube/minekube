@@ -77,6 +77,6 @@ export const principleLaws: PrincipleLaws<typeof minekube.nodes> = {
   noFeatureCodeOnJvm,
   smallStableCore: "review",
   openSelfHostable,
-  networksAreData: "review",
+  networksAreDomains: "review",
   deleteSuperseded: "review",
 };

@@ -10,5 +10,5 @@ Teams and roles that issue statements, on a relationship engine.
 - **Used by:** nothing.
 - **Serves:** Access (`access`).
 - **Governed by:** How is the tree laid out, and what is a package? (`treeLayout`), How is trust expressed inside the system? (`statementsInside`).
-- **Status:** waits on How is a statement revoked before it runs out? (`revocation`), How is trust expressed inside the system? (`statementsInside`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on How is a statement revoked before it runs out? (`revocation`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 <!-- /brief -->

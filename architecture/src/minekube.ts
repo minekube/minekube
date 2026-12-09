@@ -75,10 +75,10 @@ export const minekube = Architecture.make({
       statement: "MIT. Domains, APIs, relays and accounts are configuration with our values as defaults; anyone may run any part or the whole stack.",
       source: "philosophy 11",
     },
-    networksAreData: {
+    networksAreDomains: {
       _tag: "Principle",
-      title: "Servers are hosts, networks are data",
-      statement: "A network is name, boundary and assignment in the registry, not a program and not a proxy.",
+      title: "Servers are hosts, a network is a domain",
+      statement: "The system knows domains and keys: a domain is a DNS name (or a bare key), its root key, and what that key delegates. 'Network' is a word for people, not a type, a field or a record.",
       source: "philosophy 13",
     },
     deleteSuperseded: {
@@ -91,8 +91,8 @@ export const minekube = Architecture.make({
     // Layer 0: the primitives. Every deployment speaks them; they use nothing.
     key: { _tag: "Primitive", title: "Key", what: "An Ed25519 key is identity and address: of a server, edge, host, service or developer. The iroh EndpointId is its public half." },
     connection: { _tag: "Primitive", title: "Connection", what: "An iroh connection: QUIC, hole punching, a relay as fallback. A protocol is an ALPN name." },
-    name: { _tag: "Primitive", title: "Name", what: "A name resolves to a key: arena.example.net to the key of its entry program." },
-    statement: { _tag: "Primitive", title: "Statement", what: "A small signed token: who (a key), about whom, what, until when. Chains allowed, checked offline." },
+    domain: { _tag: "Primitive", title: "Domain", what: "A DNS name and everything under it (or a bare key, through pkarr). It resolves to its root key, which delegates to servers, bundles and roles: arena.example.net is a domain, lobby.arena.example.net is in it." },
+    statement: { _tag: "Primitive", title: "Capability", what: "A signed token: a key grants another key what it may do in a domain, until when; whoever holds it can narrow it, and it is checked offline against the domain's root key. Who calls is not in it: the iroh connection proves that." },
     edge: { _tag: "Primitive", title: "Edge", what: "Takes a vanilla client's TCP connection, reads the hostname, resolves it to a key and opens an iroh stream. The only Minecraft-specific primitive." },
     bundle: { _tag: "Primitive", title: "Bundle", what: "Code is its content hash. Running a name means a statement: name X runs hash Y." },
 
@@ -229,10 +229,10 @@ export const minekube = Architecture.make({
       policy: true,
     },
     grantAll: { _tag: "Block", layer: 3, title: "GrantAll policy", what: "A host that grants every network that uses it: the local dev host.", runs: [ts], origin: { _tag: "New" }, at: ["services/hosting/src/GrantAll.ts"], policy: true },
-    domain: {
+    durableStore: {
       _tag: "Block",
       layer: 2,
-      title: "@alchemy.run/domain",
+      title: "Durable state (@alchemy.run/domain)",
       what: "Durable state as aggregates, views, policies and decisions over events; in memory locally, on Durable Objects, Rivet or Effect Cluster deployed.",
       runs: ["workers", ts],
       origin: { _tag: "External", package: "@alchemy.run/domain" },
@@ -488,9 +488,9 @@ export const minekube = Architecture.make({
     // Decisions proposed, awaiting the user.
     namesInDns: {
       _tag: "Decision",
-      question: "How does a name resolve to a key?",
+      question: "How does a domain resolve to its root key?",
       options: {
-        dns: { title: "A DNS TXT record _minekube.<name> holds the key; without a domain, pkarr." },
+        dns: { title: "A DNS TXT record _minekube.<domain> names the key, checked both ways as AT Protocol does; a bare key resolves through pkarr." },
         registry: { title: "A registry in our API", tradeoff: "Every deployment depends on our API." },
       },
       selected: { option: "dns", why: "Whoever owns the domain owns the name, worldwide, with no registry of ours.", settled: false },
@@ -500,21 +500,35 @@ export const minekube = Architecture.make({
       _tag: "Decision",
       question: "How is trust expressed inside the system?",
       options: {
-        statements: { title: "Signed statements, checked offline; OIDC only as an adapter at the edge." },
-        oidc: { title: "OIDC tokens everywhere", tradeoff: "Issuers and JWKS per network; an API in every check." },
+        statements: { title: "The connection proves who calls; capability tokens rooted in the domain's key say what they may, checked offline. Relationships (teams, roles) live only in access, which issues short-lived tokens; OIDC only as an adapter for foreign identities." },
+        oidc: { title: "OIDC tokens everywhere", tradeoff: "An HTTPS issuer and JWKS per network; every check fetches keys from an API; no delegation." },
+        replicated: { title: "Relationships replicated to every checker, as Zanzibar (OpenFGA, SpiceDB)", tradeoff: "Every checker holds every domain's relationships; a foreign domain is not in your copy; the copy shows who belongs where." },
       },
-      selected: { option: "statements", why: "No JWKS fetch, no API call per check; works across deployments.", settled: false },
-      source: "proposal 2026-12-09",
+      selected: { option: "statements", why: "Works offline and across domains, delegation built in; relationships stay where they are managed, as SPIFFE and cloud IAM do it.", settled: true },
+      source: "user 2026-12-09",
     },
-    networkIsName: {
+    statementFormat: {
+      _tag: "Decision",
+      question: "Which token format carries a capability?",
+      options: {
+        biscuit: { title: "Biscuit: Ed25519, Datalog rules, narrowed offline by the holder, revocation ids", tradeoff: "Java implementation behind (v3.1 partial); JS through WASM." },
+        jwt: { title: "JWT with EdDSA and key issuers, one hop", tradeoff: "No standard chains or narrowing; a chain format would be ours." },
+        ucan: { title: "UCAN 1.0", tradeoff: "Still a release candidate; DAG-CBOR and varsig; no JVM library." },
+        macaroons: { title: "Macaroons", tradeoff: "HMAC: only who holds the secret can check, so no offline check across domains." },
+      },
+      selected: { option: "biscuit", why: "A standard with a foundation behind it, public keys as iroh's, rules in Datalog that each domain writes itself.", settled: false },
+      revisitWhen: "A spike runs Biscuit in Rust, Bun and Workers and measures token size; if it fails, JWT with one hop.",
+      source: "user 2026-12-09",
+    },
+    networkIsDomain: {
       _tag: "Decision",
       question: "What is a network?",
       options: {
-        name: { title: "A name that points to an entry program; the network is what that program lets in." },
+        domain: { title: "A domain: a name, its root key and what that key delegates, with an entry program that says who comes in. No Network type in the system." },
         record: { title: "A record in the registry", tradeoff: "A model only the API knows." },
       },
-      selected: { option: "name", why: "One concept fewer; rules are code, as everywhere else.", settled: false },
-      source: "proposal 2026-12-09",
+      selected: { option: "domain", why: "One concept fewer, and the technically correct one: a DNS domain already means a name and everything under it.", settled: true },
+      source: "user 2026-12-09",
     },
     apiOptional: {
       _tag: "Decision",
@@ -671,9 +685,9 @@ export const minekube = Architecture.make({
     },
     edgeAbuse: {
       _tag: "Decision",
-      question: "How does an edge that serves any name resist abuse?",
+      question: "How does an edge that serves any domain resist abuse?",
       options: {
-        rateLimits: { title: "Rate limits per name and key" },
+        rateLimits: { title: "Rate limits per domain and key" },
         proofOfWork: { title: "Proof of work" },
         allowlists: { title: "Allowlists per edge operator" },
       },
@@ -700,7 +714,7 @@ export const minekube = Architecture.make({
   },
 
   uses: {
-    node: ["key", "connection", "name", "edge", "bundle", "blobs", "gossip", "hostAgent", "channels"],
+    node: ["key", "connection", "domain", "edge", "bundle", "blobs", "gossip", "hostAgent", "channels"],
     connector: ["key", "connection"],
     blobs: ["connection", "bundle"],
     gossip: ["connection", "key"],
@@ -723,17 +737,17 @@ export const minekube = Architecture.make({
     statements: ["statement", "key"],
     oidcAdapter: ["statements"],
     mojangAdapter: ["statements"],
-    router: ["name", "statements", "sdkVelocity"],
+    router: ["domain", "statements", "sdkVelocity"],
     transferOrigin: ["statements", "sdkPaper"],
     roles: ["statements"],
     freeTier: ["hostAgent", "statements"],
     grantAll: ["hostAgent"],
-    alchemy: ["statements", "bundle", "name"],
+    alchemy: ["statements", "bundle", "domain"],
     lint: ["sdkRuntime"],
-    directory: ["name", "statements", "bundle", "rpcIroh", "domain"],
-    accounts: ["mojangAdapter", "statements", "rpcIroh", "domain"],
-    scheduler: ["hostAgent", "statements", "rpcIroh", "domain"],
-    parties: ["statements", "rpcIroh", "transferOrigin", "domain"],
+    directory: ["domain", "statements", "bundle", "rpcIroh", "durableStore"],
+    accounts: ["mojangAdapter", "statements", "rpcIroh", "durableStore"],
+    scheduler: ["hostAgent", "statements", "rpcIroh", "durableStore"],
+    parties: ["statements", "rpcIroh", "transferOrigin", "durableStore"],
     presence: ["gossip", "rpcIroh"],
     recordings: ["blobs", "gossip", "sdkRuntime"],
     publicApi: ["directory", "accounts", "scheduler"],
@@ -746,7 +760,7 @@ export const minekube = Architecture.make({
   },
 
   realizes: {
-    joinByName: ["edge", "name", "connection", "key", "node", "connector", "paperRuntime"],
+    joinByName: ["edge", "domain", "connection", "key", "node", "connector", "paperRuntime"],
     paperGames: ["sdkPaper"],
     minestomGames: ["sdkMinestom"],
     proxyBundles: ["sdkVelocity", "router"],
@@ -769,7 +783,7 @@ export const minekube = Architecture.make({
     offTick: ["workerPlatform", "sdkRuntime"],
     liveView: ["recordings", "view"],
     selfHost: ["cli", "alchemy", "node", "publicApi", "grantAll"],
-    federation: ["key", "name", "statement", "rpcIroh", "node"],
+    federation: ["key", "domain", "statement", "rpcIroh", "node"],
     hubFeature: ["hub"],
     dashboardFeature: ["dashboard"],
     minekubeService: ["minekubeDeployment"],
@@ -792,11 +806,12 @@ export const minekube = Architecture.make({
     freeTierModule: ["freeTier"],
     noUserServers: ["scheduler", "hostAgent", "minekubeDeployment"],
     ownArea: ["minekubeDeployment", "website"],
-    namesInDns: ["name", "directory"],
-    durableState: ["domain", "accounts", "parties", "directory", "scheduler"],
+    namesInDns: ["domain", "directory"],
+    durableState: ["durableStore", "accounts", "parties", "directory", "scheduler"],
     treeLayout: ["node", "connector", "blobs", "gossip", "runtimeCore", "typeGenerator", "bundleRights", "workerPlatform", "paperRuntime", "minestomRuntime", "velocityRuntime", "fabricRuntime", "hostAgent", "channels", "sdkRuntime", "sdkPaper", "sdkMinestom", "sdkVelocity", "sdkClient", "platformTypes", "view", "rpcIroh", "statements", "oidcAdapter", "mojangAdapter", "router", "transferOrigin", "roles", "freeTier", "grantAll", "alchemy", "lint", "directory", "accounts", "scheduler", "parties", "presence", "recordings", "publicApi", "hub", "dashboard", "cli", "minekubeDeployment", "website", "examples"],
     statementsInside: ["statement", "statements", "oidcAdapter", "mojangAdapter", "roles"],
-    networkIsName: ["router", "directory"],
+    statementFormat: ["statement", "statements"],
+    networkIsDomain: ["router", "directory"],
     apiOptional: ["publicApi", "directory"],
     oneBinary: ["node"],
     serviceChannels: ["channels"],
@@ -813,9 +828,9 @@ export const minekube = Architecture.make({
     sandboxEsVersion: ["bundleRights"],
   },
 
-  triggers: { durableState: { alchemyDomain: ["domain"] } },
+  triggers: { durableState: { alchemyDomain: ["durableStore"] } },
   becomes: {
-    networkRecord: ["name", "router", "directory"],
+    networkRecord: ["domain", "router", "directory"],
     defaultHost: ["freeTier", "grantAll"],
     infraFolder: ["minekubeDeployment", "alchemy"],
     hostAccessAll: ["bundleRights"],
@@ -825,7 +840,6 @@ export const minekube = Architecture.make({
   },
 
   conflicts: [
-    { decision: "networkIsName", option: "name", against: "networksAreData", because: "A network as a name pointing to code replaces the network as registry data." },
     { decision: "serviceChannels", option: "channels", against: "smallStableCore", because: "A subscribed service's bundle runs in the operator's process, updated by the service." },
     { decision: "apiOptional", option: "optional", against: "oneCapabilityThreeSurfaces", because: "If the API is optional, 'an API first' means a service's RPC group, not the one Minekube API." },
   ],

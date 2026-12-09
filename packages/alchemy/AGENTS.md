@@ -6,9 +6,9 @@ The config surface: games, names, hosts and grants as Alchemy resources, read by
 - **Package:** `@minekube/alchemy` (`packages/alchemy`)
 - **Layer:** 2, libraries. Runs on bun.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/sdk/alchemy`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Statements (`statements`) (`packages/minekube/src/Statement.ts`), Bundle (`bundle`) (a primitive), Name (`name`) (a primitive). Anything else is a change to the graph first.
+- **May use only:** Statements (`statements`) (`packages/minekube/src/Statement.ts`), Bundle (`bundle`) (a primitive), Domain (`domain`) (a primitive). Anything else is a change to the graph first.
 - **Used by:** mk (`cli`), Minekube's stack (`minekubeDeployment`), Examples (`examples`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Self-host the stack (`selfHost`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Governed by:** How does a project declare what it runs? (`alchemyConfig`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How does a name resolve to a key? (`namesInDns`), How is a statement revoked before it runs out? (`revocation`), How is trust expressed inside the system? (`statementsInside`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on How does a domain resolve to its root key? (`namesInDns`), How is a statement revoked before it runs out? (`revocation`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 <!-- /brief -->

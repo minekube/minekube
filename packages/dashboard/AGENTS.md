@@ -10,5 +10,5 @@ The web tools: an Effect UI app.
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on Is the Minekube API needed for things to run? (`apiOptional`), How does a name resolve to a key? (`namesInDns`), What is a network? (`networkIsName`), How is a statement revoked before it runs out? (`revocation`), RPC or REST? (`rpcInsideHttpOutside`), How is trust expressed inside the system? (`statementsInside`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on Is the Minekube API needed for things to run? (`apiOptional`), How does a domain resolve to its root key? (`namesInDns`), How is a statement revoked before it runs out? (`revocation`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 <!-- /brief -->

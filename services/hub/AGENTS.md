@@ -10,5 +10,5 @@ Minekube's lobby: a game on the same SDKs.
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
-- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), How is a statement revoked before it runs out? (`revocation`), RPC or REST? (`rpcInsideHttpOutside`), How is trust expressed inside the system? (`statementsInside`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
+- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), How is a statement revoked before it runs out? (`revocation`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
 <!-- /brief -->
