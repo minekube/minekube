@@ -9,5 +9,5 @@ The runtime in the Minecraft client as a Fabric mod, for client bundles.
 - **Used by:** Client platform (`platformClient`).
 - **Serves:** Client bundles (`clientBundles`).
 - **Governed by:** What may the JVM side contain? (`mechanismOnly`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** buildable now.
 <!-- /brief -->

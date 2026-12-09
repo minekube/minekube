@@ -10,5 +10,5 @@ The CLI: dev servers, hot reload, deploys; it calls services and nothing else.
 - **Used by:** nothing.
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Self-host the stack (`selfHost`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), Which JavaScript runtime and package manager for tools? (`useBun`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on Is the Minekube API needed for things to run? (`apiOptional`), How do bundles travel and presence spread? (`blobsAndGossip`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on Is the Minekube API needed for things to run? (`apiOptional`), How do bundles travel and presence spread? (`blobsAndGossip`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`).
 <!-- /brief -->

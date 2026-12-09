@@ -10,5 +10,5 @@ Minecraft in the browser from Mojang's own assets.
 - **Used by:** Dashboard (`dashboard`), minekube.com (`website`).
 - **Serves:** Live view and recordings (`liveView`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Governed by:** How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** buildable now.
 <!-- /brief -->

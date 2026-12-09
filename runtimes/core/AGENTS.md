@@ -9,7 +9,7 @@ GraalJS in the server: one context per bundle, load and swap on save, JS kept on
 - **Used by:** Permissions (`permissions`), Worker platform (`workerPlatform`), Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`), Fabric runtime (`fabricRuntime`), Core (`core`).
 - **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Hot reload (`hotReload`), Tests without a server (`storyTests`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Features as subscriptions (`serviceBundles`), Isolated bundles (`isolation`), Heavy work off the tick (`offTick`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Strict checks (`strictChecks`).
 - **Governed by:** What may the JVM side contain? (`mechanismOnly`), Which JavaScript engine runs bundles in a server? (`graalJs`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** buildable now.
 
 ## Modules
 

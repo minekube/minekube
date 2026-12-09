@@ -621,7 +621,7 @@ export const minekube = Architecture.make({
       selected: {
         option: "likeEffect",
         why: "Effect keeps one core with many modules and splits a package only for a platform or a dependency, named family-member (platform-bun, sql-pg, ai-anthropic). Here: minekube holds Capability, Release, Transfer, Presence and RpcIroh as modules, and what needs one platform is a module of its package, prefixed (PaperServer.ts); each platform is a package of packages/platform, generated types of packages/types (types-paper); services are extensions in services, each an RpcGroup, handlers, a bundle and an Alchemy resource, with its policies (FreeTier) and adapters (Oidc, Mojang) as modules; the CLI and the dashboard are packages that call services. In Rust the core crate minekube (as packages/minekube) serves the node binary and the JVM library; in Kotlin the runtime core holds Permissions and Workers as modules. Our own games and site are part of our stack. A package's name follows from its folder.",
-        settled: false,
+        settled: true,
       },
       revisitWhen: "A module needs a dependency its package should not carry: then it becomes a package of its family.",
       source: "user 2026-12-09: lay it out as Effect's maintainers would; the Grundbausteine page's repo layout",

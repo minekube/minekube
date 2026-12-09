@@ -10,5 +10,5 @@ Lint rules for bundles: Java.type at top level, no package objects.
 - **Used by:** nothing.
 - **Serves:** Strict checks (`strictChecks`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** buildable now.
 <!-- /brief -->

@@ -10,7 +10,7 @@ What every runtime gives a bundle: Bundle, Mount, Jvm.attempt, Recording, Story 
 - **Used by:** Paper platform (`platformPaper`), Minestom platform (`platformMinestom`), Velocity platform (`platformVelocity`), Client platform (`platformClient`), Lint rules (`lint`), mk (`cli`).
 - **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Hot reload (`hotReload`), Tests without a server (`storyTests`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Heavy work off the tick (`offTick`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Strict checks (`strictChecks`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** buildable now.
 
 ## Modules
 

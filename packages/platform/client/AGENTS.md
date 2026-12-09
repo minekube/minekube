@@ -10,5 +10,5 @@ The Minecraft client's API for client bundles.
 - **Used by:** nothing.
 - **Serves:** Client bundles (`clientBundles`).
 - **Governed by:** How do games reach their platform? (`nativeApi`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** buildable now.
 <!-- /brief -->

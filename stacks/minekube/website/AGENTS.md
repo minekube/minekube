@@ -9,5 +9,5 @@ The website and docs.
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Governed by:** Where does Minekube's own deployment live? (`ownArea`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** buildable now.
 <!-- /brief -->

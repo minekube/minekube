@@ -10,5 +10,5 @@ Keeps blobs available (pinning): bundles of releases, worlds, recordings, while 
 - **Used by:** Dashboard (`dashboard`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Deploy (`deploy`), Live view and recordings (`liveView`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), How is the tree laid out, and what is a package? (`treeLayout`), RPC or REST? (`rpcInsideHttpOutside`), How do bundles travel and presence spread? (`blobsAndGossip`).
-- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`).
 <!-- /brief -->
