@@ -3,6 +3,7 @@
 
 A convenience over names: what runs where, deploy history, rollback. Not needed for a join.
 
+- **Package:** `@minekube/directory` (`services/directory`)
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** Reworked from the old tree: `apps/platform/api/src/Revisions.ts`, `apps/platform/api/src/Routes.ts`.
 - **Uses:** Name (`name`), Statements (`statements`), Bundle (`bundle`), RPC over iroh (`rpcIroh`), @alchemy.run/domain (`domain`).

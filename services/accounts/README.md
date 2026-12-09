@@ -3,6 +3,7 @@
 
 A login service: key belongs to player UUID. Ours is one of many.
 
+- **Package:** `@minekube/accounts` (`services/accounts`)
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** Reworked from the old tree: `apps/platform/api/src/Accounts.ts`.
 - **Uses:** Mojang adapter (`mojangAdapter`), Statements (`statements`), RPC over iroh (`rpcIroh`), @alchemy.run/domain (`domain`).

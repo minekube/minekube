@@ -3,6 +3,7 @@
 
 The services as one HttpApi for anyone: curl, other languages, OpenAPI.
 
+- **Package:** `@minekube/api` (`services/api`)
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** Reworked from the old tree: `packages/platform/network/src/MinekubeApi.ts`, `apps/platform/api/src/Api.ts`.
 - **Uses:** Directory (`directory`), Accounts (`accounts`), Scheduler (`scheduler`).

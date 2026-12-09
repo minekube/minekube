@@ -3,6 +3,7 @@
 
 Minecraft in the browser from Mojang's own assets.
 
+- **Package:** `@minekube/view` (`packages/view`)
 - **Layer:** 2, libraries. Runs on browser.
 - **Origin:** Taken as it is from the old tree: `packages/sdk/view`.
 - **Uses:** nothing.

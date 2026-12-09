@@ -23,7 +23,7 @@ export const minekube = Architecture.make({
     nativePlatformApi: {
       _tag: "Principle",
       title: "The platform's API is the contract",
-      statement: "Paper code speaks Paper, Velocity code Velocity, a client the Minecraft client, through types generated from their jars. One package per platform, no common denominator.",
+      statement: "Paper code speaks Paper, Velocity code Velocity, a client the Minecraft client, through types generated from their jars. One package per platform, named as Effect names its own (platform-paper as platform-bun); a portable layer may come later on top of them, as Effect's services sit over its platforms, never in their place.",
       source: "philosophy 2, AGENTS.md",
     },
     everythingIsEffectCode: {
@@ -174,7 +174,7 @@ export const minekube = Architecture.make({
       title: "@minekube/runtime",
       what: "What every runtime gives a bundle: Bundle, Mount, Jvm.attempt, Recording, Story tests.",
       runs: ["graaljs", ts],
-      origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/runtime"] }, at: ["packages/runtime"],
+      origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/runtime"] }, at: ["packages/minekube"],
     },
     sdkPaper: { _tag: "Block", layer: 2, title: "@minekube/paper", what: "Paper's native API for games, with Effect.", runs: ["graaljs"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/paper"] }, at: ["packages/platform/paper"] },
     sdkMinestom: { _tag: "Block", layer: 2, title: "@minekube/minestom", what: "Minestom's native API for games.", runs: ["graaljs"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/minestom"] }, at: ["packages/platform/minestom"] },
@@ -189,8 +189,8 @@ export const minekube = Architecture.make({
       origin: { _tag: "Old", change: "keep", paths: ["packages/types"] }, at: ["packages/types/paper", "packages/types/minestom", "packages/types/velocity", "packages/types/minecraft"],
     },
     view: { _tag: "Block", layer: 2, title: "@minekube/view", what: "Minecraft in the browser from Mojang's own assets.", runs: ["browser"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/view"] }, at: ["packages/view"] },
-    rpcIroh: { _tag: "Block", layer: 2, title: "RPC over iroh", what: "RpcClient and RpcServer protocols over an iroh connection with an ALPN per group.", runs: [ts, "graaljs"], origin: { _tag: "New" }, at: ["packages/runtime/src/RpcIroh.ts"] },
-    statements: { _tag: "Block", layer: 2, title: "Statements", what: "Issue, chain and verify statements offline, in TypeScript.", runs: [ts, "workers", "graaljs"], origin: { _tag: "New" }, at: ["packages/runtime/src/Statement.ts"] },
+    rpcIroh: { _tag: "Block", layer: 2, title: "RPC over iroh", what: "RpcClient and RpcServer protocols over an iroh connection with an ALPN per group.", runs: [ts, "graaljs"], origin: { _tag: "New" }, at: ["packages/minekube/src/RpcIroh.ts"] },
+    statements: { _tag: "Block", layer: 2, title: "Statements", what: "Issue, chain and verify statements offline, in TypeScript.", runs: [ts, "workers", "graaljs"], origin: { _tag: "New" }, at: ["packages/minekube/src/Statement.ts"] },
     oidcAdapter: {
       _tag: "Block",
       layer: 3,
@@ -208,7 +208,7 @@ export const minekube = Architecture.make({
       runs: ["graaljs", ts],
       origin: { _tag: "Old", change: "rework", paths: ["packages/platform/network/src/Routes.ts"] }, at: ["packages/platform/velocity/src/Router.ts"],
     },
-    transferOrigin: { _tag: "Block", layer: 2, title: "Transfer and origin", what: "Transfer a player with a signed origin in a cookie, so the target can offer a way back.", runs: ["graaljs"], origin: { _tag: "New" }, at: ["packages/runtime/src/Transfer.ts"] },
+    transferOrigin: { _tag: "Block", layer: 2, title: "Transfer and origin", what: "Transfer a player with a signed origin in a cookie, so the target can offer a way back.", runs: ["graaljs"], origin: { _tag: "New" }, at: ["packages/minekube/src/Transfer.ts"] },
     roles: {
       _tag: "Block",
       layer: 3,
@@ -365,7 +365,8 @@ export const minekube = Architecture.make({
         portableLayer: { title: "A portable layer across platforms", tradeoff: "Lowest common denominator; a second API to learn and maintain." },
       },
       selected: { option: "nativeTypes", why: "What people and agents know about Paper holds unchanged; nothing to keep in sync by hand.", settled: true },
-      source: "AGENTS.md",
+      revisitWhen: "Games want one rule on several platforms: then a portable layer on top of the platform packages, as Effect's FileSystem over platform-bun and platform-node.",
+      source: "AGENTS.md; user 2026-12-09",
     },
     mechanismOnly: {
       _tag: "Decision",
@@ -598,13 +599,13 @@ export const minekube = Architecture.make({
       _tag: "Decision",
       question: "How is the tree laid out, and what is a package?",
       options: {
-        likeEffect: { title: "As Effect's repo: a package per platform or outside dependency, a module (a PascalCase file) per concept, a family folder when siblings multiply; Rust in crates, Kotlin in runtimes, services as extensions in services." },
+        likeEffect: { title: "As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services." },
         byLayer: { title: "A folder per layer: crates and runtimes, sdks, apps, deployments", tradeoff: "Puts parties and presence next to the CLI, and makes a package of every concept." },
         byKind: { title: "As the old tree: apps and packages, then platform, sdk, connect, runtimes", tradeoff: "A folder says what a thing is called, not what it is; services, clients and libraries mix." },
       },
       selected: {
         option: "likeEffect",
-        why: "Effect keeps one core with many modules and splits a package only for a platform or a dependency (platform-bun, sql-pg, ai-anthropic). Here: @minekube/runtime holds Statement, RpcIroh and Transfer as modules; each platform is a package in packages/platform; generated types in packages/types; services are extensions in services, each an RpcGroup, handlers, a bundle and an Alchemy resource, with its policies (FreeTier, GrantAll) and adapters (Oidc, Mojang) as its modules; the CLI and the dashboard are packages that call services. The node is one crate whose blobs and gossip are modules.",
+        why: "Effect keeps one core with many modules and splits a package only for a platform or a dependency, named family-member (platform-bun, sql-pg, ai-anthropic). Here: minekube holds Statement, RpcIroh and Transfer as modules; each platform is a package of packages/platform, generated types of packages/types (types-paper); services are extensions in services, each an RpcGroup, handlers, a bundle and an Alchemy resource, with its policies (FreeTier, GrantAll) and adapters (Oidc, Mojang) as modules; the CLI and the dashboard are packages that call services. The node is one crate whose blobs and gossip are modules. A package's name follows from its folder.",
         settled: false,
       },
       revisitWhen: "A module needs a dependency its package should not carry: then it becomes a package of its family.",

@@ -3,6 +3,7 @@
 
 Minekube's lobby: a game on the same SDKs.
 
+- **Package:** `@minekube/hub` (`services/hub`)
 - **Layer:** 3, services and clients. Runs on graaljs.
 - **Origin:** Taken as it is from the old tree: `apps/networks/hub`.
 - **Uses:** @minekube/minestom (`sdkMinestom`), Transfer and origin (`transferOrigin`), Accounts (`accounts`), Presence (`presence`), Parties (`parties`).

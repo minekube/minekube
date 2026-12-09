@@ -3,6 +3,7 @@
 
 Recordings and worlds as blobs; viewers subscribe.
 
+- **Package:** `@minekube/recordings` (`services/recordings`)
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** Written new.
 - **Uses:** Blobs (`blobs`), Gossip (`gossip`), @minekube/runtime (`sdkRuntime`).

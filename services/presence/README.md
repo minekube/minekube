@@ -3,6 +3,7 @@
 
 Who is where and what is joinable, over gossip.
 
+- **Package:** `@minekube/presence` (`services/presence`)
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** Written new.
 - **Uses:** Gossip (`gossip`), RPC over iroh (`rpcIroh`).

@@ -3,6 +3,7 @@
 
 What every runtime gives a bundle: Bundle, Mount, Jvm.attempt, Recording, Story tests.
 
+- **Package:** `minekube` (`packages/minekube`)
 - **Layer:** 2, libraries. Runs on graaljs, bun.
 - **Origin:** Taken as it is from the old tree: `packages/sdk/runtime`.
 - **Uses:** Runtime core (`runtimeCore`).

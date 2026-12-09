@@ -3,6 +3,7 @@
 
 The Minecraft client's API for client bundles.
 
+- **Package:** `@minekube/platform-client` (`packages/platform/client`)
 - **Layer:** 2, libraries. Runs on graaljs.
 - **Origin:** Taken as it is from the old tree: `packages/sdk/client`.
 - **Uses:** @minekube/runtime (`sdkRuntime`), Fabric runtime (`fabricRuntime`), Platform types (`platformTypes`).

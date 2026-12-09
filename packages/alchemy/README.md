@@ -3,6 +3,7 @@
 
 The config surface: games, names, hosts and grants as Alchemy resources, read by the same core as the CLI.
 
+- **Package:** `@minekube/alchemy` (`packages/alchemy`)
 - **Layer:** 2, libraries. Runs on bun.
 - **Origin:** Taken as it is from the old tree: `packages/sdk/alchemy`.
 - **Uses:** Statements (`statements`), Bundle (`bundle`), Name (`name`).

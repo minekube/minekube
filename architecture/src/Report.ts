@@ -150,6 +150,7 @@ export const readme: {
     "",
     node.what,
     "",
+    ...Array.flatMap(node.at ?? [], (path) => Option.match(packageName(path), { onNone: () => [], onSome: (name) => [`- **Package:** \`${name}\` (\`${path}\`)`] })),
     `- **Layer:** ${node.layer}, ${layerNames[node.layer]}. Runs on ${Array.join(node.runs, ", ")}.${node.policy === true ? " A policy, not a mechanism." : ""}`,
     `- **Origin:** ${origin}`,
     `- **Uses:** ${list(architecture, targets("Uses"))}.`,
@@ -161,6 +162,20 @@ export const readme: {
     "",
   ], "\n"));
 });
+
+/**
+ * The npm name of the package at `path`, as Effect names its own: `packages/minekube` is `minekube` (as `effect`),
+ * a family member `packages/<family>/<member>` is `@minekube/<family>-<member>` (as `@effect/platform-bun`), any
+ * other package or service `@minekube/<name>`. None for a folder that is no TypeScript package.
+ */
+export const packageName = (path: string): Option.Option<string> => {
+  const parts = String.split(path, "/");
+  const [root, first, second] = parts;
+  if (parts.length === 2 && root === "packages" && first === "minekube") return Option.some("minekube");
+  if (parts.length === 3 && root === "packages" && first !== undefined && second !== undefined) return Option.some(`@minekube/${first}-${second}`);
+  if (parts.length === 2 && (root === "packages" || root === "services") && first !== undefined) return Option.some(`@minekube/${first}`);
+  return Option.none();
+};
 
 /** Whether a place is a file, a module of the package around it, rather than a folder. */
 const isFile = (path: string) => /\.(ts|kt|rs)$/u.test(path);

@@ -3,6 +3,7 @@
 
 Starts servers and bundles on request, within the grants its owner signed, on a laptop, a machine or a Kubernetes cluster.
 
+- **Package:** `@minekube/host` (`packages/host`)
 - **Layer:** 1, runtimes. Runs on bun.
 - **Origin:** Reworked from the old tree: `packages/hosts/host`, `packages/hosts/kubernetes`.
 - **Uses:** Key (`key`), Statement (`statement`), Bundle (`bundle`).

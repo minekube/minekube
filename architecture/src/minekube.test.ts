@@ -1,6 +1,6 @@
 import { BunServices } from "@effect/platform-bun";
 import { expect, test } from "bun:test";
-import { Array, Effect, FileSystem, Graph, Schema, String } from "effect";
+import { Array, Effect, FileSystem, Graph, Option, Schema, String } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Architecture from "./Architecture.ts";
 import * as Laws from "./Laws.ts";
@@ -51,3 +51,11 @@ test("every block's folder has the README the graph generates", () =>
       ), { concurrency: 8 });
     expect(Array.map(stale, (file) => file.path)).toEqual([]);
   }).pipe(Effect.provide(BunServices.layer))));
+
+test("packages are named as Effect names its own, and no two share a name", () =>
+  Effect.runPromise(Effect.sync(() => {
+    expect(Array.map(["packages/minekube", "packages/platform/paper", "packages/types/minecraft", "packages/cli", "services/parties", "crates/node"], Report.packageName))
+      .toEqual([Option.some("minekube"), Option.some("@minekube/platform-paper"), Option.some("@minekube/types-minecraft"), Option.some("@minekube/cli"), Option.some("@minekube/parties"), Option.none()]);
+    const names = Array.flatMap(minekube.entries, ({ node }) => (node._tag === "Block" ? Array.flatMap(node.at ?? [], (path) => Option.toArray(Report.packageName(path))) : []));
+    expect(Array.dedupe(names).length).toBe(names.length);
+  })));

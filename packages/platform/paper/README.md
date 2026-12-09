@@ -3,6 +3,7 @@
 
 Paper's native API for games, with Effect.
 
+- **Package:** `@minekube/platform-paper` (`packages/platform/paper`)
 - **Layer:** 2, libraries. Runs on graaljs.
 - **Origin:** Taken as it is from the old tree: `packages/sdk/paper`.
 - **Uses:** @minekube/runtime (`sdkRuntime`), Paper runtime (`paperRuntime`), Platform types (`platformTypes`).

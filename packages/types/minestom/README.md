@@ -3,6 +3,10 @@
 
 @minekube/paper-types and siblings: generated, never committed.
 
+- **Package:** `@minekube/types-paper` (`packages/types/paper`)
+- **Package:** `@minekube/types-minestom` (`packages/types/minestom`)
+- **Package:** `@minekube/types-velocity` (`packages/types/velocity`)
+- **Package:** `@minekube/types-minecraft` (`packages/types/minecraft`)
 - **Layer:** 2, libraries. Runs on bun.
 - **Origin:** Taken as it is from the old tree: `packages/types`.
 - **Uses:** Type generator (`typeGenerator`).

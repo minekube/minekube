@@ -3,6 +3,7 @@
 
 The CLI: dev servers, hot reload, deploys; it calls services and nothing else.
 
+- **Package:** `@minekube/cli` (`packages/cli`)
 - **Layer:** 3, services and clients. Runs on bun.
 - **Origin:** Reworked from the old tree: `apps/cli`.
 - **Uses:** Public HTTP API (`publicApi`), mk node (`node`), @minekube/alchemy (`alchemy`), @minekube/runtime (`sdkRuntime`).

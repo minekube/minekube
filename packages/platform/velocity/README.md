@@ -3,6 +3,7 @@
 
 Velocity's native API for proxy bundles.
 
+- **Package:** `@minekube/platform-velocity` (`packages/platform/velocity`)
 - **Layer:** 2, libraries. Runs on graaljs.
 - **Origin:** Taken as it is from the old tree: `packages/sdk/velocity`.
 - **Uses:** @minekube/runtime (`sdkRuntime`), Velocity runtime (`velocityRuntime`), Platform types (`platformTypes`).

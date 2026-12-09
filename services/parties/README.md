@@ -3,6 +3,7 @@
 
 A party per key: an aggregate whose members are a view, and whose size limit is an invariant.
 
+- **Package:** `@minekube/parties` (`services/parties`)
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** Written new.
 - **Uses:** Statements (`statements`), RPC over iroh (`rpcIroh`), Transfer and origin (`transferOrigin`), @alchemy.run/domain (`domain`).

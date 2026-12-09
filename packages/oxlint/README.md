@@ -3,6 +3,7 @@
 
 Lint rules for bundles: Java.type at top level, no package objects.
 
+- **Package:** `@minekube/oxlint` (`packages/oxlint`)
 - **Layer:** 2, libraries. Runs on bun.
 - **Origin:** Taken as it is from the old tree: `packages/sdk/oxlint`.
 - **Uses:** @minekube/runtime (`sdkRuntime`).

@@ -3,6 +3,7 @@
 
 Teams and roles that issue statements, on a relationship engine.
 
+- **Package:** `@minekube/access` (`services/access`)
 - **Layer:** 3, services and clients. Runs on bun, workers. A policy, not a mechanism.
 - **Origin:** Reworked from the old tree: `packages/platform/permissions`.
 - **Uses:** Statements (`statements`).

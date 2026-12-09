@@ -3,6 +3,7 @@
 
 Which host runs which instance, by the grants hosts signed.
 
+- **Package:** `@minekube/hosting` (`services/hosting`)
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** Reworked from the old tree: `apps/platform/api/src/Instances.ts`, `apps/platform/api/src/Managed.ts`.
 - **Uses:** Host agent (`hostAgent`), Statements (`statements`), RPC over iroh (`rpcIroh`), @alchemy.run/domain (`domain`).

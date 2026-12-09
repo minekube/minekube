@@ -3,6 +3,7 @@
 
 The web tools: an Effect UI app.
 
+- **Package:** `@minekube/dashboard` (`packages/dashboard`)
 - **Layer:** 3, services and clients. Runs on browser.
 - **Origin:** Reworked from the old tree: `apps/platform/web`.
 - **Uses:** @minekube/view (`view`), Public HTTP API (`publicApi`).
