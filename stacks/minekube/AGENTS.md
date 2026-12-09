@@ -9,11 +9,11 @@ Minekube's own instance (api.minekube.com, play.g.minekube.net, the hub), declar
 - **Used by:** nothing.
 - **Serves:** Minekube as a service (`minekubeService`).
 - **Governed by:** How does a project declare what it runs? (`alchemyConfig`), Whose game servers does Minekube run? (`noUserServers`), Where does Minekube's own deployment live? (`ownArea`), How is the tree laid out, and what is a package? (`treeLayout`), Is the Minekube API needed for things to run? (`apiOptional`).
-- **Status:** waits on Is the Minekube API needed for things to run? (`apiOptional`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How do Commands call services? (`uiRpc`).
+- **Status:** waits on Is the Minekube API needed for things to run? (`apiOptional`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), Which token format carries a capability? (`statementFormat`), How do Commands call services? (`uiRpc`).
 
 ## Modules
 
-- `entry`: Entry (`entry`). Our domains' entry program: a Velocity proxy bundle the edge connects first. It picks the server, moves players when one fails or drains, and sends them back where they came from; anyone writes their own.
+- `entry`: Entry (`entry`). Our domains' entry program, which a domain needs only to route or to hold players: a Velocity proxy bundle the edge connects first, holding the capability to serve the domain (without one, the edge goes to a game server that holds it). It picks the server, moves players when one fails or drains, and sends them back where they came from; anyone writes their own.
 - `hub`: Hub (`hub`). Minekube's lobby: a game on the same SDKs, part of our stack.
 - `website`: minekube.com (`website`). The website and docs.
 <!-- /brief -->

@@ -9,5 +9,5 @@ Games and backends to copy.
 - **Used by:** nothing.
 - **Serves:** Docs and examples (`docs`).
 - **Governed by:** How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
-- **Status:** waits on RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How do Commands call services? (`uiRpc`).
+- **Status:** waits on Which token format carries a capability? (`statementFormat`), How do Commands call services? (`uiRpc`).
 <!-- /brief -->
