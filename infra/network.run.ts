@@ -152,6 +152,8 @@ export default Alchemy.Stack(
             MINEKUBE_NETWORK_DOMAIN: domain,
             MINEKUBE_API_DOMAIN: api,
             MINEKUBE_OPERATORS: operatorsJson,
+            // Where `mk login` sends players for a code: the hub, the network `play` with the login server role below.
+            MINEKUBE_LOGIN_HUB: `play.${domain}`,
             ...(stage === "prod" ? { MINEKUBE_API_THROTTLE_NAMESPACE: prodThrottleNamespace, MINEKUBE_API_LOGIN_THROTTLE_NAMESPACE: prodLoginThrottleNamespace } : {}),
             ...(free ? { MINEKUBE_DEFAULT_HOST: defaultHostJson } : {}),
           });
