@@ -604,11 +604,12 @@ export const minekube = Architecture.make({
       _tag: "Decision",
       question: "How do Commands call services?",
       options: {
-        derived: { title: "Derived from the group with UiRpc and UiHttpApi (effect 4.2.1)." },
-        perCall: { title: "A Command.Service and layer per call", tradeoff: "Boilerplate that repeats the group." },
+        derived: { title: "Derived from the service's RpcGroup with UiRpc (effect 4.2.1): a QueryService (staleTime), StreamService or CommandService (runGroup, invalidates) per call; update maps success and failure into its messages with Command.match; timeouts and limits sit once in the service's client layer; UiHttpApi the same for foreign HTTP APIs; Commands that act on the platform stay Command.Service." },
+        perCall: { title: "A Command.Service and layer per call", tradeoff: "Repeats the contract by hand; caching, invalidation and streams built by each caller." },
       },
-      selected: { option: "derived", why: "No hand-written Command layer per call.", settled: false },
-      source: "proposal 2026-12-09",
+      selected: { option: "derived", why: "Effect's own way: types come from the contract, so a changed contract breaks the build; caching, invalidation, ordering per key and live data come with it; transport errors reach the page without URL or body; the transport stays the client layer's.", settled: true },
+      revisitWhen: "UiRpc (experimental) changes before stable in a way that breaks the declarations.",
+      source: "user 2026-12-09",
     },
     blobsAndGossip: {
       _tag: "Decision",
