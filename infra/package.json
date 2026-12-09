@@ -19,7 +19,7 @@
     "effect": "catalog:"
   },
   "scripts": {
-    "plan": "alchemy plan --stage prod",
+    "plan": "bun run --cwd ../apps/platform/web build && alchemy plan --stage prod",
     "deploy": "bun run --cwd ../apps/platform/web build && alchemy deploy --stage prod",
     "destroy": "alchemy destroy --stage prod",
     "network:plan": "alchemy plan network.run.ts --stage prod",
