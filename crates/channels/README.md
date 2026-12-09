@@ -8,5 +8,5 @@ Follows a service's signed channel of bundle hashes: fetch by blobs, check right
 - **Uses:** Bundle (`bundle`), Statement (`statement`), Blobs (`blobs`), Gossip (`gossip`), Bundle rights (`bundleRights`).
 - **Used by:** mk node (`node`).
 - **Serves:** Join by name (`joinByName`), Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Federation (`federation`), Minekube as a service (`minekubeService`).
-- **Governed by:** How does a third-party feature reach a server? (`serviceChannels`).
+- **Governed by:** How is the tree laid out? (`treeLayout`), How does a third-party feature reach a server? (`serviceChannels`).
 - **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), How is a statement revoked before it runs out? (`revocation`), How fine are a bundle's rights? (`rightsGranularity`), GraalJS sandboxes only its default ECMAScript version; bundles target esnext. Which gives? (`sandboxEsVersion`), How are foreign bundles isolated? (`sandboxLevels`), How does a third-party feature reach a server? (`serviceChannels`), How is trust expressed inside the system? (`statementsInside`); not built yet.

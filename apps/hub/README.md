@@ -8,5 +8,5 @@ Minekube's lobby: a game on the same SDKs.
 - **Uses:** @minekube/minestom (`sdkMinestom`), Transfer and origin (`transferOrigin`), Accounts (`accounts`), Presence (`presence`), Parties (`parties`).
 - **Used by:** deployments/minekube (`minekubeDeployment`).
 - **Serves:** Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
-- **Governed by:** How is a game's logic written? (`effectUi`), How do Commands call services? (`uiRpc`).
+- **Governed by:** How is a game's logic written? (`effectUi`), How is the tree laid out? (`treeLayout`), How do Commands call services? (`uiRpc`).
 - **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), How is a statement revoked before it runs out? (`revocation`), RPC or REST? (`rpcInsideHttpOutside`), How is trust expressed inside the system? (`statementsInside`), How do Commands call services? (`uiRpc`); not built yet.

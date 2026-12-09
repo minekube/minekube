@@ -8,5 +8,5 @@ Reads a platform's jars and emits its TypeScript types and Schemas, data only.
 - **Uses:** nothing.
 - **Used by:** Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`), Fabric runtime (`fabricRuntime`), Platform types (`platformTypes`).
 - **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Client bundles (`clientBundles`), Real types (`realTypes`), Live from the laptop (`devLive`), Login by joining (`login`), Parties across networks (`partiesFeature`), Return (`returnTrip`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Governed by:** How do games reach their platform? (`nativeApi`).
+- **Governed by:** How do games reach their platform? (`nativeApi`), How is the tree laid out? (`treeLayout`).
 - **Status:** buildable now; not built yet.

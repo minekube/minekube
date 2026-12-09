@@ -8,5 +8,5 @@ Content-addressed transfer (iroh-blobs): bundles, worlds, recordings, from whoev
 - **Uses:** Connection (`connection`), Bundle (`bundle`).
 - **Used by:** mk node (`node`), Bundle channels (`channels`), Recordings (`recordings`).
 - **Serves:** Join by name (`joinByName`), Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Live view and recordings (`liveView`), Self-host the stack (`selfHost`), Federation (`federation`), Minekube as a service (`minekubeService`).
-- **Governed by:** How do two machines connect? (`iroh`), How do bundles travel and presence spread? (`blobsAndGossip`).
+- **Governed by:** How do two machines connect? (`iroh`), How is the tree laid out? (`treeLayout`), How do bundles travel and presence spread? (`blobsAndGossip`).
 - **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`); not built yet.

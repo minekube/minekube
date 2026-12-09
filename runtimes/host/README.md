@@ -8,5 +8,5 @@ Starts servers and bundles on request, within the grants its owner signed, on a 
 - **Uses:** Key (`key`), Statement (`statement`), Bundle (`bundle`).
 - **Used by:** mk node (`node`), FreeTier policy (`freeTier`), GrantAll policy (`grantAll`), Scheduler (`scheduler`).
 - **Serves:** Join by name (`joinByName`), Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Self-host the stack (`selfHost`), Federation (`federation`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
-- **Governed by:** How is our TypeScript written? (`useEffect`), Which JavaScript runtime and package manager for tools? (`useBun`), Whose game servers does Minekube run? (`noUserServers`).
+- **Governed by:** How is our TypeScript written? (`useEffect`), Which JavaScript runtime and package manager for tools? (`useBun`), Whose game servers does Minekube run? (`noUserServers`), How is the tree laid out? (`treeLayout`).
 - **Status:** waits on How is a statement revoked before it runs out? (`revocation`), How is trust expressed inside the system? (`statementsInside`); not built yet.

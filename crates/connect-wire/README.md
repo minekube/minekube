@@ -8,5 +8,5 @@ A game server's own iroh endpoint and key, loaded into its JVM.
 - **Uses:** Key (`key`), Connection (`connection`).
 - **Used by:** Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`).
 - **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Live from the laptop (`devLive`), Login by joining (`login`), Parties across networks (`partiesFeature`), Return (`returnTrip`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Governed by:** How do two machines connect? (`iroh`).
+- **Governed by:** How do two machines connect? (`iroh`), How is the tree laid out? (`treeLayout`).
 - **Status:** buildable now; not built yet.

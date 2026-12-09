@@ -594,6 +594,22 @@ export const minekube = Architecture.make({
       selected: { option: "iroh", why: "Content-addressed and peer-to-peer, from whoever has it.", settled: false },
       source: "proposal 2026-12-09",
     },
+    treeLayout: {
+      _tag: "Decision",
+      question: "How is the tree laid out?",
+      options: {
+        byLayer: { title: "By layer: crates and runtimes (1), sdks (2), apps (3), deployments, website and examples (4)." },
+        byKind: { title: "By kind, as the old tree: apps and packages, then platform, sdk, connect, runtimes", tradeoff: "A folder says what a thing is called, not what it may use; the layer rule lives only in prose." },
+        byLanguage: { title: "By language: rust, jvm, ts", tradeoff: "Splits one layer's SDK from its runtime's types and says nothing about dependencies." },
+      },
+      selected: {
+        option: "byLayer",
+        why: "A path shows what a block may use, and Laws.placed holds it. Within it: the type generator is its own project, as runtimes need its output, not its code; the CLI and the hub are apps, as layer 3 is what people use, services or not; blobs, gossip and channels are crates of their own, so the connector can take one without the node; the host agent is a runtime, as it is where servers run, whatever it is written in.",
+        settled: true,
+      },
+      revisitWhen: "A block needs a second home, or one folder holds two layers.",
+      source: "Claude 2026-12-09, decided at the user's request",
+    },
     durableState: {
       _tag: "Decision",
       question: "How is a service's durable state written: accounts, parties, the directory, the scheduler?",
@@ -776,6 +792,7 @@ export const minekube = Architecture.make({
     ownArea: ["minekubeDeployment", "website"],
     namesInDns: ["name", "directory"],
     durableState: ["domain", "accounts", "parties", "directory", "scheduler"],
+    treeLayout: ["typeGenerator", "runtimeCore", "cli", "hub", "blobs", "gossip", "channels", "node", "connector", "hostAgent"],
     statementsInside: ["statement", "statements", "oidcAdapter", "mojangAdapter", "roles"],
     networkIsName: ["router", "directory"],
     apiOptional: ["publicApi", "directory"],
