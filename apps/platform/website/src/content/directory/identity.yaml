@@ -1,8 +1,0 @@
-name: Identity
-icon: key
-entry:
-  url: /identity/
-  group: Identity
-  status: Preview
-meta:
-  description: A key for every server, every network an OpenID Connect issuer, and instance tokens your own backend can check.

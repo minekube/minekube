@@ -1,7 +1,0 @@
-{
-  "required": true,
-  "package": "com.minekube.client.runtime.mixin",
-  "compatibilityLevel": "JAVA_25",
-  "client": ["ActionBarLogMixin", "DisconnectLogMixin", "HiddenMouseMixin", "HiddenWindowMixin", "SectionDirtyMixin"],
-  "injectors": { "defaultRequire": 1 }
-}

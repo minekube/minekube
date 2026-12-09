@@ -1,7 +1,0 @@
-name: Clients
-icon: monitor
-entry:
-  url: /clients/
-  group: Games
-meta:
-  description: Real Minecraft clients that run your bundles, as bots in your tests and as a live view of their world in the browser.

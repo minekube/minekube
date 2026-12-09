@@ -1,9 +1,0 @@
-html, body, #app { margin: 0; height: 100%; }
-body { font: 14px/1.4 system-ui, sans-serif; background: #78a7ff; }
-.blocks { position: relative; height: 100%; }
-.blocks .view { display: block; width: 100%; height: 100%; cursor: crosshair; }
-.blocks .status {
-  position: absolute; left: 12px; bottom: 12px; max-width: min(720px, calc(100% - 24px));
-  padding: 8px 12px; border-radius: 8px; color: #fff; background: rgb(0 0 0 / 55%);
-  white-space: pre-wrap; pointer-events: none;
-}

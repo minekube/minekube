@@ -1,6 +1,0 @@
-# Sample inputs for `akua pkg render`. Akua sets namespace, release_name and primary_url on an Install.
-namespace: paper
-release_name: inst-wt83esyugb4nczdn7
-primary_url: https://paper.example.com/
-accept_minecraft_eula: true
-motd: A Paper server on Akua

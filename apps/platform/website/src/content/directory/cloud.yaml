@@ -1,7 +1,0 @@
-name: Cloud
-icon: server
-entry:
-  url: /cloud/
-  group: Cloud
-meta:
-  description: Run your Minecraft servers on the Akua platform, on your machines or ours, from a free trial server to your own Kubernetes cluster.

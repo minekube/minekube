@@ -1,8 +1,0 @@
-name: CLI
-icon: terminal
-entry:
-  url: /cli/
-  group: Platform
-  additional_groups: [Games]
-meta:
-  description: Every command and flag of mk, the Minekube CLI that creates, runs, builds and deploys your projects.

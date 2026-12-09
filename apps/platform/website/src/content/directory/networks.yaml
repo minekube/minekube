@@ -1,8 +1,0 @@
-name: Networks
-icon: network
-entry:
-  url: /networks/
-  group: Connect
-  status: Preview
-meta:
-  description: Group your servers into a network players join by name, and pick its servers by labels and selectors, with the Minekube plugin.

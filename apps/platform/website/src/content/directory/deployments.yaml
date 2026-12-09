@@ -1,8 +1,0 @@
-name: Deployments
-icon: rocket
-entry:
-  url: /deployments/
-  group: Games
-  status: Preview
-meta:
-  description: Deploy versions of your bundles to the servers a label selector picks, and roll them back in one command.

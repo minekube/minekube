@@ -1,4 +1,0 @@
-packages/types/paper/paper.d.ts linguist-generated=true
-packages/types/paper/schemas.ts linguist-generated=true
-# Shell scripts run with LF only, also from a Windows checkout (install.sh is served as it is in git).
-*.sh text eol=lf
