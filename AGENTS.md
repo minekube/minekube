@@ -5,7 +5,7 @@ Minekube is rebuilt here from an empty tree. Its architecture is a typed graph, 
 - Change a decision there first. The type checker refuses a graph that names a missing node, leaves a feature unrealized or lets a block use a higher layer; `Laws` refuses cycles, unused or ungoverned blocks, features on nothing that runs, settled contradictions and retired paths kept unchanged, blocks outside their layer's folder.
 - Build in the order `bun run architecture` prints, and only what it lists as buildable now: everything else waits on a decision that is proposed or open.
 - What is still ideal comes back from the old tree (`OldTree` in the graph), one block at a time, with its path in the block's `origin`.
-- Every block lives where its `at` says, laid out and named as Effect's repo is: the core package `minekube` (as `effect`), a package per platform or outside dependency in a family folder that names it (`packages/platform/paper` is `@minekube/platform-paper`, as `@effect/platform-bun`), a module (a PascalCase file, `src/Statement.ts`) per concept, platform modules prefixed (`PaperServer.ts`). A package's name follows from its folder (`Report.packageName`). Rust in `crates/`, Kotlin in `runtimes/`, TypeScript libraries in `packages/`, services as extensions in `services/`, deployments in `deployments/`. Every block's folder holds an `AGENTS.md` (with its `CLAUDE.md`) whose brief is generated from the graph by `bun run architecture --scaffold`: what the block is, its package, what it may use, what comes back from the old tree, what governs it and what it waits on. Notes particular to the folder go below the brief, by hand; a test fails when a brief is stale.
+- Every block lives where its `at` says, laid out and named as Effect's repo is: the core package `minekube` (as `effect`), a package per platform or outside dependency in a family folder that names it (`packages/platform/paper` is `@minekube/platform-paper`, as `@effect/platform-bun`), a module (a PascalCase file, `src/Statement.ts`) per concept, platform modules prefixed (`PaperServer.ts`). A package's name follows from its folder (`Report.packageName`). Rust in `crates/`, Kotlin in `runtimes/`, TypeScript libraries in `packages/`, services as extensions in `services/`, our own Alchemy stack in `stacks/` (`stacks/minekube`, with the website in it). Every block's folder holds an `AGENTS.md` (with its `CLAUDE.md`) whose brief is generated from the graph by `bun run architecture --scaffold`: what the block is, its package, what it may use, what comes back from the old tree, what governs it and what it waits on. Notes particular to the folder go below the brief, by hand; a test fails when a brief is stale.
 
 `bun run check` and `bun run test` before handing off.
 
@@ -22,9 +22,6 @@ crates/
     src/
       blobs.rs                   Blobs · blobs (1)
       gossip.rs                  Gossip · gossip (1)
-deployments/
-  minekube/                      deployments/minekube · minekubeDeployment (4)
-  website/                       minekube.com · website (4)
 examples/                        Examples · examples (4)
 packages/
   alchemy/                       Alchemy config · @minekube/alchemy · alchemy (2)
@@ -35,12 +32,13 @@ packages/
     src/
       RpcIroh.ts                 RPC over iroh · rpcIroh (2)
       Statement.ts               Statements · statements (2)
-      Transfer.ts                Transfer and origin · transferOrigin (2)
   oxlint/                        Lint rules · @minekube/oxlint · lint (2)
   platform/
     client/                      Client platform · @minekube/platform-client · sdkClient (2)
     minestom/                    Minestom platform · @minekube/platform-minestom · sdkMinestom (2)
     paper/                       Paper platform · @minekube/platform-paper · sdkPaper (2)
+      src/
+        PaperTransfer.ts         Transfer and origin · transferOrigin (2)
     velocity/                    Velocity platform · @minekube/platform-velocity · sdkVelocity (2)
       src/
         Router.ts                Router · router (2)
@@ -76,5 +74,8 @@ services/
   parties/                       Parties · @minekube/parties · parties (3)
   presence/                      Presence · @minekube/presence · presence (3)
   recordings/                    Recordings · @minekube/recordings · recordings (3)
+stacks/
+  minekube/                      Minekube's stack · minekubeDeployment (4)
+    website/                     minekube.com · website (4)
 ```
 <!-- /tree -->

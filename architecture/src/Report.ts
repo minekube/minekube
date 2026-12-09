@@ -112,7 +112,7 @@ export const mermaid = (architecture: Architecture): string =>
     },
   });
 
-const layerNames: Readonly<Record<Model.Layer, string>> = { 0: "primitives", 1: "runtimes", 2: "libraries", 3: "services and clients", 4: "deployments" };
+const layerNames: Readonly<Record<Model.Layer, string>> = { 0: "primitives", 1: "runtimes", 2: "libraries", 3: "services and clients", 4: "stacks" };
 
 const titleOf = (architecture: Architecture, id: string) =>
   Option.match(Option.fromNullishOr(architecture.nodes[id]), {

@@ -6,8 +6,8 @@ Minekube's lobby: a game on the same SDKs.
 - **Package:** `@minekube/hub` (`services/hub`)
 - **Layer:** 3, services and clients. Runs on graaljs.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `apps/networks/hub`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Minestom platform (`sdkMinestom`) (`packages/platform/minestom`), Transfer and origin (`transferOrigin`) (`packages/minekube/src/Transfer.ts`), Accounts (`accounts`) (`services/accounts`), Presence (`presence`) (`services/presence`), Parties (`parties`) (`services/parties`). Anything else is a change to the graph first.
-- **Used by:** deployments/minekube (`minekubeDeployment`).
+- **May use only:** Minestom platform (`sdkMinestom`) (`packages/platform/minestom`), Transfer and origin (`transferOrigin`) (`packages/platform/paper/src/PaperTransfer.ts`), Accounts (`accounts`) (`services/accounts`), Presence (`presence`) (`services/presence`), Parties (`parties`) (`services/parties`). Anything else is a change to the graph first.
+- **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
 - **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), How is a statement revoked before it runs out? (`revocation`), RPC or REST? (`rpcInsideHttpOutside`), How is trust expressed inside the system? (`statementsInside`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).

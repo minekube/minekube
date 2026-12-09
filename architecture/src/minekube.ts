@@ -209,7 +209,7 @@ export const minekube = Architecture.make({
       runs: ["graaljs", ts],
       origin: { _tag: "Old", change: "rework", paths: ["packages/platform/network/src/Routes.ts"] }, at: ["packages/platform/velocity/src/Router.ts"],
     },
-    transferOrigin: { _tag: "Block", layer: 2, title: "Transfer and origin", what: "Transfer a player with a signed origin in a cookie, so the target can offer a way back.", runs: ["graaljs"], origin: { _tag: "New" }, at: ["packages/minekube/src/Transfer.ts"] },
+    transferOrigin: { _tag: "Block", layer: 2, title: "Transfer and origin", what: "Transfer a player with a signed origin in a cookie, so the target can offer a way back.", runs: ["graaljs"], origin: { _tag: "New" }, at: ["packages/platform/paper/src/PaperTransfer.ts"] },
     roles: {
       _tag: "Block",
       layer: 3,
@@ -298,12 +298,12 @@ export const minekube = Architecture.make({
     minekubeDeployment: {
       _tag: "Block",
       layer: 4,
-      title: "deployments/minekube",
+      title: "Minekube's stack",
       what: "Minekube's own instance (api.minekube.com, play.g.minekube.net, the hub), declared like anyone's.",
       runs: [ts],
-      origin: { _tag: "New" }, at: ["deployments/minekube"],
+      origin: { _tag: "New" }, at: ["stacks/minekube"],
     },
-    website: { _tag: "Block", layer: 4, title: "minekube.com", what: "The website and docs.", runs: ["workers"], origin: { _tag: "Old", change: "keep", paths: ["apps/platform/website"] }, at: ["deployments/website"] },
+    website: { _tag: "Block", layer: 4, title: "minekube.com", what: "The website and docs.", runs: ["workers"], origin: { _tag: "Old", change: "keep", paths: ["apps/platform/website"] }, at: ["stacks/minekube/website"] },
     examples: { _tag: "Block", layer: 4, title: "Examples", what: "Games and backends to copy.", runs: ["graaljs", "workers"], origin: { _tag: "Old", change: "keep", paths: ["examples"] }, at: ["examples"] },
 
     // Features.
@@ -478,7 +478,7 @@ export const minekube = Architecture.make({
       _tag: "Decision",
       question: "Where does Minekube's own deployment live?",
       options: {
-        deployment: { title: "deployments/minekube, a user of the stack like any other." },
+        deployment: { title: "stacks/minekube, a user of the stack like any other." },
         infraFolder: { title: "A special infra/ folder", tradeoff: "Custom code only we can run." },
       },
       selected: { option: "deployment", why: "What we run ourselves anyone can run; the boundaries stay honest.", settled: true },
@@ -600,13 +600,13 @@ export const minekube = Architecture.make({
       _tag: "Decision",
       question: "How is the tree laid out, and what is a package?",
       options: {
-        likeEffect: { title: "As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services." },
+        likeEffect: { title: "As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack in stacks." },
         byLayer: { title: "A folder per layer: crates and runtimes, sdks, apps, deployments", tradeoff: "Puts parties and presence next to the CLI, and makes a package of every concept." },
         byKind: { title: "As the old tree: apps and packages, then platform, sdk, connect, runtimes", tradeoff: "A folder says what a thing is called, not what it is; services, clients and libraries mix." },
       },
       selected: {
         option: "likeEffect",
-        why: "Effect keeps one core with many modules and splits a package only for a platform or a dependency, named family-member (platform-bun, sql-pg, ai-anthropic). Here: minekube holds Statement, RpcIroh and Transfer as modules; each platform is a package of packages/platform, generated types of packages/types (types-paper); services are extensions in services, each an RpcGroup, handlers, a bundle and an Alchemy resource, with its policies (FreeTier, GrantAll) and adapters (Oidc, Mojang) as modules; the CLI and the dashboard are packages that call services. The node is one crate whose blobs and gossip are modules. A package's name follows from its folder.",
+        why: "Effect keeps one core with many modules and splits a package only for a platform or a dependency, named family-member (platform-bun, sql-pg, ai-anthropic). Here: minekube holds Statement and RpcIroh as modules, and what needs one platform is a module of its package (PaperTransfer); each platform is a package of packages/platform, generated types of packages/types (types-paper); services are extensions in services, each an RpcGroup, handlers, a bundle and an Alchemy resource, with its policies (FreeTier, GrantAll) and adapters (Oidc, Mojang) as modules; the CLI and the dashboard are packages that call services. The node is one crate whose blobs and gossip are modules. A package's name follows from its folder.",
         settled: false,
       },
       revisitWhen: "A module needs a dependency its package should not carry: then it becomes a package of its family.",
@@ -740,7 +740,7 @@ export const minekube = Architecture.make({
     hub: ["sdkMinestom", "transferOrigin", "accounts", "presence", "parties"],
     dashboard: ["view", "publicApi"],
     cli: ["publicApi", "node", "alchemy", "sdkRuntime"],
-    minekubeDeployment: ["publicApi", "hub", "node", "parties", "presence", "recordings", "dashboard", "alchemy", "freeTier"],
+    minekubeDeployment: ["website", "publicApi", "hub", "node", "parties", "presence", "recordings", "dashboard", "alchemy", "freeTier"],
     website: ["view"],
     examples: ["sdkPaper", "sdkVelocity", "rpcIroh", "alchemy"],
   },

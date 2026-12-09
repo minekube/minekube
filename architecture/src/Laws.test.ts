@@ -165,6 +165,26 @@ test("keeping a retired path unchanged breaks superseded", () =>
     expect(names(kept)).toEqual(["superseded"]);
   })));
 
+test("a module of the core that uses a platform breaks contained", () =>
+  Effect.runPromise(Effect.sync(() => {
+    const leaky = Architecture.make({
+      oldTree: "test",
+      nodes: {
+        ...nodes,
+        core: { _tag: "Block", layer: 2, title: "Core", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["packages/core"] },
+        paper: { _tag: "Block", layer: 2, title: "Paper", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["packages/platform/paper"] },
+        transfer: { _tag: "Block", layer: 2, title: "Transfer", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["packages/core/src/Transfer.ts"] },
+      },
+      uses: { runtime: ["key"], service: ["runtime", "core", "transfer"], core: ["key"], paper: ["core"], transfer: ["paper"] },
+      realizes: { play: ["service"] },
+      governs: { choice: ["key", "runtime", "service", "core", "paper", "transfer"] },
+      triggers: {},
+      becomes: {},
+      conflicts: [],
+    });
+    expect(names(leaky)).toEqual(["contained"]);
+  })));
+
 // What the type checker refuses: `bun run check` fails if any of these compiles.
 const spec = { oldTree: "test", nodes, uses: {}, realizes: { play: ["service"] }, governs: { choice: ["key"] }, triggers: {}, becomes: {}, conflicts: [] } as const;
 

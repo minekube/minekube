@@ -7,7 +7,7 @@ The services as one HttpApi for anyone: curl, other languages, OpenAPI.
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** reworked from the old tree at `3283cc0a`: `packages/platform/network/src/MinekubeApi.ts`, `apps/platform/api/src/Api.ts`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Directory (`directory`) (`services/directory`), Accounts (`accounts`) (`services/accounts`), Hosting (`scheduler`) (`services/hosting`). Anything else is a change to the graph first.
-- **Used by:** Dashboard (`dashboard`), mk (`cli`), deployments/minekube (`minekubeDeployment`).
+- **Used by:** Dashboard (`dashboard`), mk (`cli`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), How is the tree laid out, and what is a package? (`treeLayout`), Is the Minekube API needed for things to run? (`apiOptional`), RPC or REST? (`rpcInsideHttpOutside`).
 - **Status:** waits on Is the Minekube API needed for things to run? (`apiOptional`), How does a name resolve to a key? (`namesInDns`), What is a network? (`networkIsName`), How is a statement revoked before it runs out? (`revocation`), RPC or REST? (`rpcInsideHttpOutside`), How is trust expressed inside the system? (`statementsInside`), How is the tree laid out, and what is a package? (`treeLayout`).

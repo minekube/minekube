@@ -159,7 +159,7 @@ export const folders: Readonly<Record<Model.Layer, ReadonlyArray<string>>> = {
   1: ["crates", "runtimes", "packages"],
   2: ["packages"],
   3: ["services", "packages"],
-  4: ["deployments", "examples"],
+  4: ["stacks", "examples"],
 };
 
 /** The folders only code of one place may live in: Rust in crates, Kotlin and Java in runtimes. */
@@ -206,8 +206,30 @@ export const distinct: Law = {
   },
 };
 
+/** A module may use only what its package may: its package, the package's other modules, or what the package needs. */
+export const contained: Law = {
+  name: "contained",
+  says: "A module of a package uses only primitives, its package, what its package needs, and the modules of those.",
+  violations: (architecture) => {
+    const places = Array.flatMap(architecture.entries, ({ id, node }) => (node._tag === "Block" && node.at !== undefined ? Array.map(node.at, (path) => ({ id, path })) : []));
+    const owners = (id: string) => Array.filter(places, (outer) => outer.id !== id && Array.some(places, (inner) => inner.id === id && within(inner.path, outer.path)));
+    return Array.flatMap(architecture.entries, ({ id }) =>
+      Array.flatMap(owners(id), (outer) => {
+        // The package, what it needs, and the modules of each of those; primitives are concepts every module may name.
+        const packages = [outer.id, ...Array.map(closure(architecture, outer.id), (entry) => entry.id)];
+        const folders = Array.filter(places, (place) => Array.contains(packages, place.id));
+        const modules = Array.filter(places, (place) => Array.some(folders, (owner) => within(place.path, owner.path)));
+        const primitives = Array.filter(architecture.entries, (entry) => entry.node._tag === "Primitive");
+        const allowed = new Set([...packages, ...Array.map(modules, (place) => place.id), ...Array.map(primitives, (entry) => entry.id)]);
+        const uses = Array.filter(architecture.edges, (edge) => edge.from === id && edge.relation._tag === "Uses");
+        return Array.flatMap(uses, (edge) => (allowed.has(edge.to) ? [] : [violation("contained", id, `a module of ${outer.id} uses ${edge.to}, which ${outer.id} does not`)]));
+      })
+    );
+  },
+};
+
 /** The structural laws every architecture is held to. */
-export const structural: ReadonlyArray<Law> = [acyclic, layered, grounded, minimal, accountable, justified, consistent, superseded, placed, distinct];
+export const structural: ReadonlyArray<Law> = [acyclic, layered, grounded, minimal, accountable, justified, consistent, superseded, placed, distinct, contained];
 
 /**
  * Each principle of an architecture with its executable law, or `"review"` where only a review can hold it. Every

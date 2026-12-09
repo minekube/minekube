@@ -11,4 +11,8 @@ Paper's native API for games, with Effect.
 - **Serves:** Paper games (`paperGames`), Live from the laptop (`devLive`), Login by joining (`login`), Parties across networks (`partiesFeature`), Return (`returnTrip`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Governed by:** How do games reach their platform? (`nativeApi`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`).
+
+## Modules
+
+- `PaperTransfer.ts`: Transfer and origin (`transferOrigin`). Transfer a player with a signed origin in a cookie, so the target can offer a way back.
 <!-- /brief -->

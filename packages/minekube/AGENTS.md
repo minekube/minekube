@@ -16,5 +16,4 @@ What every runtime gives a bundle: Bundle, Mount, Jvm.attempt, Recording, Story 
 
 - `RpcIroh.ts`: RPC over iroh (`rpcIroh`). RpcClient and RpcServer protocols over an iroh connection with an ALPN per group.
 - `Statement.ts`: Statements (`statements`). Issue, chain and verify statements offline, in TypeScript.
-- `Transfer.ts`: Transfer and origin (`transferOrigin`). Transfer a player with a signed origin in a cookie, so the target can offer a way back.
 <!-- /brief -->
