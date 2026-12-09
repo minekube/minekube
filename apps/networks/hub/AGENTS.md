@@ -35,6 +35,6 @@ The hub is a network like anyone's, declared in this folder's `alchemy.run.ts`; 
      bun run deploy --stage staging
    ```
 
-   `bun run deploy` is `alchemy deploy`, with its state in Cloudflare's state store as infra's (`--backend cloudflare` for `alchemy state`): it creates the network and the server if they are missing, builds the hub, uploads it as a version of `play` and rolls it out to the server. The server's connector fetches it and the runtime swaps it in, players connected. `mk versions list` and `mk rollback`, with the same `--api` and `--network play`, show what ran and go back; `mk plan` shows a change first. Prod is the same with `minekube-prod` and `https://api.minekube.com`.
+   `bun run deploy` is `alchemy deploy`, with its state in Minekube's state store as infra's (`--backend cloudflare --name minekube-alchemy-state-store` for `alchemy state`): it creates the network and the server if they are missing, builds the hub, uploads it as a version of `play` and rolls it out to the server. The server's connector fetches it and the runtime swaps it in, players connected. `mk versions list` and `mk rollback`, with the same `--api` and `--network play`, show what ran and go back; `mk plan` shows a change first. Prod is the same with `minekube-prod` and `https://api.minekube.com`.
 
 Check it on staging before prod: a login code end to end through `mk login`, and that the server joins `play`.

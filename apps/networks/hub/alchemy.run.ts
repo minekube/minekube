@@ -20,10 +20,11 @@ import HubBundle from "./src/game.ts";
 export default Alchemy.Stack(
   "minekube-hub",
   // The Minekube API: in `alchemy dev` the local one, else MINEKUBE_API (the stage's). Staging and prod keep their
-  // state where infra keeps its own, in Cloudflare's state store, so any machine deploys them; `alchemy dev` on this one.
+  // state where infra keeps its own, in Minekube's state store Worker (`infra/src/State.ts`, never the account's default
+  // store), so any machine deploys them; `alchemy dev` on this one.
   {
     providers: Minekube.providers(),
-    state: Layer.unwrap(Effect.map(Alchemy.Stage, (stage) => (stage === "staging" || stage === "prod" ? Cloudflare.state() : Alchemy.localState()))),
+    state: Layer.unwrap(Effect.map(Alchemy.Stage, (stage) => (stage === "staging" || stage === "prod" ? Cloudflare.state({ workerName: "minekube-alchemy-state-store" }) : Alchemy.localState()))),
   },
   Effect.gen(function* () {
     const network = yield* Minekube.Network("Play", { name: "play" });

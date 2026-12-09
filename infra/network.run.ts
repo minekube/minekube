@@ -8,6 +8,7 @@ import Api, { BundleBucket } from "@minekube/api/Api";
 import * as CloudGames from "./src/CloudGames.ts";
 import { NodeAddress } from "./src/NodeAddress.ts";
 import { Relay, RelayAccounts } from "./src/Relay.ts";
+import * as StateStore from "./src/State.ts";
 
 /** The zone players reach every stage's networks and relays in: addresses and what users put there. */
 const zone = "minekube.net";
@@ -127,7 +128,7 @@ export default Alchemy.Stack(
         return Minekube.providers({ api, token });
       })),
     ),
-    state: Cloudflare.state(),
+    state: StateStore.state,
     // What the Worker reads, and none of it secret: the stage decides it.
     secrets: ({ stage }) => [
       Alchemy.Secrets.DotEnv(),

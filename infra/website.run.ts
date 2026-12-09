@@ -3,6 +3,7 @@ import * as Alchemy from "alchemy";
 import { Effect } from "effect";
 import Developers from "./src/Developers.ts";
 import Website from "./src/Website.ts";
+import * as StateStore from "./src/State.ts";
 
 /**
  * minekube.com per stage: the site from `apps/platform/website` behind its Worker (`src/Website.ts`) and the archived
@@ -13,7 +14,7 @@ import Website from "./src/Website.ts";
  */
 export default Alchemy.Stack(
   "minekube-website",
-  { providers: Cloudflare.providers(), state: Cloudflare.state() },
+  { providers: Cloudflare.providers(), state: StateStore.state },
   Effect.gen(function* () {
     const stage = yield* Alchemy.Stage;
     const website = yield* Website;
