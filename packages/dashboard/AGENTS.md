@@ -6,9 +6,9 @@ The web tools: an Effect UI app.
 - **Package:** `@minekube/dashboard` (`packages/dashboard`)
 - **Layer:** 3, services and clients. Runs on browser.
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/platform/web`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Renderer (`renderer`) (`packages/renderer`), Public HTTP API (`publicApi`) (`services/api`). Anything else is a change to the graph first.
+- **May use only:** Renderer (`renderer`) (`packages/renderer`), IAM (`iam`) (`services/iam`), Hosting (`hosting`) (`services/hosting`), Subdomains (`subdomains`) (`services/subdomains`), Storage (`storage`) (`services/storage`). Anything else is a change to the graph first.
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on Is the Minekube API needed for things to run? (`apiOptional`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on Is the Minekube API needed for things to run? (`apiOptional`), How do bundles travel and presence spread? (`blobsAndGossip`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 <!-- /brief -->

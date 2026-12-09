@@ -7,12 +7,8 @@ Velocity's native API for proxy bundles.
 - **Layer:** 2, libraries. Runs on graaljs.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/sdk/velocity`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Core (`core`) (`packages/minekube`), Velocity runtime (`velocityRuntime`) (`runtimes/velocity`), Platform types (`platformTypes`) (`packages/types/paper`, `packages/types/minestom`, `packages/types/velocity`, `packages/types/minecraft`). Anything else is a change to the graph first.
-- **Used by:** Router (`router`), Examples (`examples`).
-- **Serves:** Proxy bundles (`proxyBundles`), Docs and examples (`docs`).
+- **Used by:** Examples (`examples`), Entry (`entry`).
+- **Serves:** Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Governed by:** How do games reach their platform? (`nativeApi`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
-
-## Modules
-
-- `Router.ts`: Router (`router`). A library for a domain's entry program: which server a join goes to, queues, parties.
+- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 <!-- /brief -->

@@ -5,7 +5,7 @@ Minekube is rebuilt here from an empty tree. Its architecture is a typed graph, 
 - Change a decision there first. The type checker refuses a graph that names a missing node, leaves a feature unrealized or lets a block use a higher layer; `Laws` refuses cycles, unused or ungoverned blocks, features on nothing that runs, settled contradictions and retired paths kept unchanged, blocks outside their layer's folder.
 - Build in the order `bun run architecture` prints, and only what it lists as buildable now: everything else waits on a decision that is proposed or open.
 - What is still ideal comes back from the old tree (`OldTree` in the graph), one block at a time, with its path in the block's `origin`.
-- Every block lives where its `at` says, laid out and named as Effect's repo is: the core package `minekube` (as `effect`), a package per platform or outside dependency in a family folder that names it (`packages/platform/paper` is `@minekube/platform-paper`, as `@effect/platform-bun`), a module (a PascalCase file, `src/Capability.ts`) per concept, platform modules prefixed (`PaperServer.ts`). A package's name follows from its folder (`Report.packageName`). Rust in `crates/`, Kotlin in `runtimes/`, TypeScript libraries in `packages/`, services as extensions in `services/`, our own Alchemy stack in `stacks/` (`stacks/minekube`, with our hub and website in it). Every block's folder holds an `AGENTS.md` (with its `CLAUDE.md`) whose brief is generated from the graph by `bun run architecture --scaffold`: what the block is, its package, what it may use, what comes back from the old tree, what governs it and what it waits on. Notes particular to the folder go below the brief, by hand; a test fails when a brief is stale.
+- Every block lives where its `at` says, laid out and named as Effect's repo is: the core package `minekube` (as `effect`), a package per platform or outside dependency in a family folder that names it (`packages/platform/paper` is `@minekube/platform-paper`, as `@effect/platform-bun`), a module (a PascalCase file, `src/Capability.ts`) per concept, platform modules prefixed (`PaperServer.ts`). A package's name follows from its folder (`Report.packageName`). Rust in `crates/`, Kotlin in `runtimes/`, TypeScript libraries in `packages/`, services as extensions in `services/`, our own Alchemy stack in `stacks/` (`stacks/minekube`, with our entry program, hub and website in it). Every block's folder holds an `AGENTS.md` (with its `CLAUDE.md`) whose brief is generated from the graph by `bun run architecture --scaffold`: what the block is, its package, what it may use, what comes back from the old tree, what governs it and what it waits on. Notes particular to the folder go below the brief, by hand; a test fails when a brief is stale.
 
 `bun run check` and `bun run test` before handing off.
 
@@ -30,6 +30,7 @@ packages/
   minekube/                      Core · minekube · core (2)
     src/
       Capability.ts              Capabilities · capabilities (2)
+      Presence.ts                Presence · presence (2)
       Release.ts                 Releases · release (2)
       RpcIroh.ts                 RPC over iroh · rpcIroh (2)
       Transfer.ts                Transfer · transfer (2)
@@ -39,8 +40,6 @@ packages/
     minestom/                    Minestom platform · @minekube/platform-minestom · platformMinestom (2)
     paper/                       Paper platform · @minekube/platform-paper · platformPaper (2)
     velocity/                    Velocity platform · @minekube/platform-velocity · platformVelocity (2)
-      src/
-        Router.ts                Router · router (2)
   renderer/                      Renderer · @minekube/renderer · renderer (2)
   types/
     minecraft/                   Platform types · @minekube/types-minecraft · platformTypes (2)
@@ -63,7 +62,6 @@ runtimes/
   typegen/                       Type generator · typeGenerator (1)
   velocity/                      Velocity runtime · velocityRuntime (1)
 services/
-  api/                           Public HTTP API · @minekube/api · publicApi (3)
   hosting/                       Hosting · @minekube/hosting · hosting (3)
     src/
       FreeTier.ts                FreeTier policy · freeTier (3)
@@ -72,11 +70,11 @@ services/
       Mojang.ts                  Mojang adapter · mojangAdapter (3)
       Oidc.ts                    OIDC adapter · oidcAdapter (3)
   parties/                       Parties · @minekube/parties · parties (3)
-  presence/                      Presence · @minekube/presence · presence (3)
-  recordings/                    Recordings · @minekube/recordings · recordings (3)
+  storage/                       Storage · @minekube/storage · storage (3)
   subdomains/                    Subdomains · @minekube/subdomains · subdomains (3)
 stacks/
   minekube/                      Minekube's stack · minekubeDeployment (4)
+    entry/                       Entry · entry (4)
     hub/                         Hub · hub (4)
     website/                     minekube.com · website (4)
 ```

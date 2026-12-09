@@ -7,9 +7,9 @@ A game server's own iroh endpoint and key, loaded into its JVM as a native libra
 - **Origin:** reworked from the old tree at `3283cc0a`: `packages/connect/connector`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Key (`key`) (a primitive), Connection (`connection`) (a primitive), Rust core (`rustCore`) (`crates/minekube`), iroh-blobs (`blobs`) (the package `iroh-blobs`), iroh-gossip (`gossip`) (the package `iroh-gossip`). Anything else is a change to the graph first.
 - **Used by:** Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`).
-- **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
+- **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Governed by:** How do two machines connect? (`iroh`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 
 ## Modules
 

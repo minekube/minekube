@@ -5,9 +5,9 @@ Minekube's lobby: a game on the same SDKs, part of our stack.
 
 - **Layer:** 4, stacks. Runs on graaljs.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `apps/networks/hub`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Minestom platform (`platformMinestom`) (`packages/platform/minestom`), Transfer (`transfer`) (`packages/minekube/src/Transfer.ts`), IAM (`iam`) (`services/iam`), Presence (`presence`) (`services/presence`), Parties (`parties`) (`services/parties`). Anything else is a change to the graph first.
+- **May use only:** Minestom platform (`platformMinestom`) (`packages/platform/minestom`), Transfer (`transfer`) (`packages/minekube/src/Transfer.ts`), IAM (`iam`) (`services/iam`), Presence (`presence`) (`packages/minekube/src/Presence.ts`), Parties (`parties`) (`services/parties`). Anything else is a change to the graph first.
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
-- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
+- **Status:** waits on How do bundles travel and presence spread? (`blobsAndGossip`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
 <!-- /brief -->

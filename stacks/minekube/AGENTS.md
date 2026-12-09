@@ -5,14 +5,15 @@ Minekube's own instance (api.minekube.com, play.g.minekube.net, the hub), declar
 
 - **Layer:** 4, stacks. Runs on bun.
 - **Origin:** written new; nothing comes back from the old tree.
-- **May use only:** minekube.com (`website`) (`stacks/minekube/website`), Public HTTP API (`publicApi`) (`services/api`), Hub (`hub`) (`stacks/minekube/hub`), mk node (`node`) (`crates/node`), Parties (`parties`) (`services/parties`), Presence (`presence`) (`services/presence`), Recordings (`recordings`) (`services/recordings`), Dashboard (`dashboard`) (`packages/dashboard`), Alchemy config (`alchemy`) (`packages/alchemy`), FreeTier policy (`freeTier`) (`services/hosting/src/FreeTier.ts`). Anything else is a change to the graph first.
+- **May use only:** minekube.com (`website`) (`stacks/minekube/website`), Entry (`entry`) (`stacks/minekube/entry`), Hub (`hub`) (`stacks/minekube/hub`), mk node (`node`) (`crates/node`), IAM (`iam`) (`services/iam`), Hosting (`hosting`) (`services/hosting`), Subdomains (`subdomains`) (`services/subdomains`), Parties (`parties`) (`services/parties`), Storage (`storage`) (`services/storage`), Dashboard (`dashboard`) (`packages/dashboard`), Alchemy config (`alchemy`) (`packages/alchemy`), FreeTier policy (`freeTier`) (`services/hosting/src/FreeTier.ts`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Minekube as a service (`minekubeService`).
-- **Governed by:** How does a project declare what it runs? (`alchemyConfig`), Whose game servers does Minekube run? (`noUserServers`), Where does Minekube's own deployment live? (`ownArea`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on Is the Minekube API needed for things to run? (`apiOptional`), How do bundles travel and presence spread? (`blobsAndGossip`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), How does the non-game part of the stack ship? (`oneBinary`), Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
+- **Governed by:** How does a project declare what it runs? (`alchemyConfig`), Whose game servers does Minekube run? (`noUserServers`), Where does Minekube's own deployment live? (`ownArea`), How is the tree laid out, and what is a package? (`treeLayout`), Is the Minekube API needed for things to run? (`apiOptional`).
+- **Status:** waits on Is the Minekube API needed for things to run? (`apiOptional`), How do bundles travel and presence spread? (`blobsAndGossip`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), Who decides where a player may go: the player, or the network they are in? (`playerFreedom`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`), How do Commands call services? (`uiRpc`).
 
 ## Modules
 
+- `entry`: Entry (`entry`). Our domains' entry program: a Velocity proxy bundle the edge connects first. It picks the server, moves players when one fails or drains, and sends them back where they came from; anyone writes their own.
 - `hub`: Hub (`hub`). Minekube's lobby: a game on the same SDKs, part of our stack.
 - `website`: minekube.com (`website`). The website and docs.
 <!-- /brief -->

@@ -7,9 +7,9 @@ Identity and access: who you are (a Minecraft login, an outside OIDC identity) a
 - **Layer:** 3, services and clients. Runs on bun, workers. A policy, not a mechanism.
 - **Origin:** reworked from the old tree at `3283cc0a`: `packages/platform/permissions`, `apps/platform/api/src/Accounts.ts`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), Mojang adapter (`mojangAdapter`) (`services/iam/src/Mojang.ts`), OIDC adapter (`oidcAdapter`) (`services/iam/src/Oidc.ts`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
-- **Used by:** Public HTTP API (`publicApi`), Hub (`hub`).
+- **Used by:** Hub (`hub`), Dashboard (`dashboard`), mk (`cli`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
-- **Governed by:** How is our TypeScript written? (`useEffect`), How is a service's durable state written: IAM, parties, subdomains, hosting? (`durableState`), How is the tree laid out, and what is a package? (`treeLayout`), How is trust expressed inside the system? (`statementsInside`).
+- **Governed by:** How is our TypeScript written? (`useEffect`), How is a service's durable state written: IAM, parties, subdomains, hosting? (`durableState`), How is the tree laid out, and what is a package? (`treeLayout`), How is trust expressed inside the system? (`statementsInside`), RPC or REST? (`rpcInsideHttpOutside`).
 - **Status:** waits on RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 
 ## Modules

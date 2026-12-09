@@ -7,7 +7,7 @@ Reads a platform's jars and emits its TypeScript types and Schemas, data only.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `apps/runtimes/core/src/typegen`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** nothing of ours. Anything else is a change to the graph first.
 - **Used by:** Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`), Fabric runtime (`fabricRuntime`), Platform types (`platformTypes`).
-- **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Client bundles (`clientBundles`), Real types (`realTypes`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
+- **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Real types (`realTypes`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Governed by:** How do games reach their platform? (`nativeApi`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** waits on How is the tree laid out, and what is a package? (`treeLayout`).
 <!-- /brief -->

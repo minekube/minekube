@@ -6,9 +6,9 @@ The CLI: dev servers, hot reload, deploys; it calls services and nothing else.
 - **Package:** `@minekube/cli` (`packages/cli`)
 - **Layer:** 3, services and clients. Runs on bun.
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/cli`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Public HTTP API (`publicApi`) (`services/api`), mk node (`node`) (`crates/node`), Alchemy config (`alchemy`) (`packages/alchemy`), Core (`core`) (`packages/minekube`), Releases (`release`) (`packages/minekube/src/Release.ts`). Anything else is a change to the graph first.
+- **May use only:** mk node (`node`) (`crates/node`), Alchemy config (`alchemy`) (`packages/alchemy`), Core (`core`) (`packages/minekube`), Releases (`release`) (`packages/minekube/src/Release.ts`), IAM (`iam`) (`services/iam`), Hosting (`hosting`) (`services/hosting`), Subdomains (`subdomains`) (`services/subdomains`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Self-host the stack (`selfHost`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), Which JavaScript runtime and package manager for tools? (`useBun`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on Is the Minekube API needed for things to run? (`apiOptional`), How do bundles travel and presence spread? (`blobsAndGossip`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), How does the non-game part of the stack ship? (`oneBinary`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
+- **Status:** waits on Is the Minekube API needed for things to run? (`apiOptional`), How do bundles travel and presence spread? (`blobsAndGossip`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 <!-- /brief -->

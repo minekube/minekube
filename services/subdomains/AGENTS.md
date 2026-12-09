@@ -7,8 +7,8 @@ Hands out names in a zone its operator owns (arena.g.minekube.net): writes the C
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/platform/api/src/Routes.ts`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Domain (`domain`) (a primitive), Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
-- **Used by:** Public HTTP API (`publicApi`).
+- **Used by:** Dashboard (`dashboard`), mk (`cli`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
-- **Governed by:** How is our TypeScript written? (`useEffect`), How does a domain resolve to its root key? (`namesInDns`), How is a service's durable state written: IAM, parties, subdomains, hosting? (`durableState`), How is the tree laid out, and what is a package? (`treeLayout`), What is a network? (`networkIsDomain`), Is the Minekube API needed for things to run? (`apiOptional`).
+- **Governed by:** How is our TypeScript written? (`useEffect`), How does a domain resolve to its root key? (`namesInDns`), How is a service's durable state written: IAM, parties, subdomains, hosting? (`durableState`), How is the tree laid out, and what is a package? (`treeLayout`), What is a network? (`networkIsDomain`), Is the Minekube API needed for things to run? (`apiOptional`), RPC or REST? (`rpcInsideHttpOutside`).
 - **Status:** waits on Is the Minekube API needed for things to run? (`apiOptional`), RPC or REST? (`rpcInsideHttpOutside`), Which token format carries a capability? (`statementFormat`), How is the tree laid out, and what is a package? (`treeLayout`).
 <!-- /brief -->
