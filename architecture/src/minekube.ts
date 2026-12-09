@@ -228,6 +228,14 @@ export const minekube = Architecture.make({
       policy: true,
     },
     grantAll: { _tag: "Block", layer: 2, title: "GrantAll policy", what: "A host that grants every network that uses it: the local dev host.", runs: [ts], origin: { _tag: "New" }, policy: true },
+    domain: {
+      _tag: "Block",
+      layer: 2,
+      title: "@alchemy.run/domain",
+      what: "Durable state as aggregates, views, policies and decisions over events; in memory locally, on Durable Objects, Rivet or Effect Cluster deployed.",
+      runs: ["workers", ts],
+      origin: { _tag: "New" },
+    },
     alchemy: {
       _tag: "Block",
       layer: 2,
@@ -263,7 +271,7 @@ export const minekube = Architecture.make({
       runs: ["workers", ts],
       origin: { _tag: "Old", change: "rework", paths: ["apps/platform/api/src/Instances.ts", "apps/platform/api/src/Managed.ts"] },
     },
-    parties: { _tag: "Block", layer: 3, title: "Parties", what: "A party service: a gossip topic and signed membership.", runs: ["workers", ts], origin: { _tag: "New" } },
+    parties: { _tag: "Block", layer: 3, title: "Parties", what: "A party per key: an aggregate whose members are a view, and whose size limit is an invariant.", runs: ["workers", ts], origin: { _tag: "New" } },
     presence: { _tag: "Block", layer: 3, title: "Presence", what: "Who is where and what is joinable, over gossip.", runs: ["workers", ts], origin: { _tag: "New" } },
     recordings: { _tag: "Block", layer: 3, title: "Recordings", what: "Recordings and worlds as blobs; viewers subscribe.", runs: ["workers", ts], origin: { _tag: "New" } },
     publicApi: {
@@ -586,6 +594,22 @@ export const minekube = Architecture.make({
       selected: { option: "iroh", why: "Content-addressed and peer-to-peer, from whoever has it.", settled: false },
       source: "proposal 2026-12-09",
     },
+    durableState: {
+      _tag: "Decision",
+      question: "How is a service's durable state written: accounts, parties, the directory, the scheduler?",
+      options: {
+        alchemyDomain: { title: "@alchemy.run/domain: commands decided by aggregates into events, views, policies, stories and Verify." },
+        handWritten: { title: "An RpcGroup and a Durable Object per service, as the friends example", tradeoff: "One object for all, no history, atomic writes across objects by hand, Cloudflare only." },
+        ownPattern: { title: "Pure decide and evolve of our own over an event log in a Durable Object", tradeoff: "A weaker copy of the package: views, policies, decisions and Verify all to build." },
+      },
+      selected: {
+        option: "alchemyDomain",
+        why: "One instance per key, history, atomic decisions across instances, the same model in memory and on any host, and Verify found a real bug at once. Presence stays out: churn is not history.",
+        settled: true,
+      },
+      revisitWhen: "The beta changes its stored event format without a migration, or a service needs a host it does not run on.",
+      source: "user 2026-12-09",
+    },
     grantAllLocally: {
       _tag: "Decision",
       question: "How does the local dev host take every network?",
@@ -688,10 +712,10 @@ export const minekube = Architecture.make({
     grantAll: ["hostAgent"],
     alchemy: ["statements", "bundle", "name"],
     lint: ["sdkRuntime"],
-    directory: ["name", "statements", "bundle", "rpcIroh"],
-    accounts: ["mojangAdapter", "statements", "rpcIroh"],
-    scheduler: ["hostAgent", "statements", "rpcIroh"],
-    parties: ["gossip", "statements", "rpcIroh", "transferOrigin"],
+    directory: ["name", "statements", "bundle", "rpcIroh", "domain"],
+    accounts: ["mojangAdapter", "statements", "rpcIroh", "domain"],
+    scheduler: ["hostAgent", "statements", "rpcIroh", "domain"],
+    parties: ["statements", "rpcIroh", "transferOrigin", "domain"],
     presence: ["gossip", "rpcIroh"],
     recordings: ["blobs", "gossip", "sdkRuntime"],
     publicApi: ["directory", "accounts", "scheduler"],
@@ -751,6 +775,7 @@ export const minekube = Architecture.make({
     noUserServers: ["scheduler", "hostAgent", "minekubeDeployment"],
     ownArea: ["minekubeDeployment", "website"],
     namesInDns: ["name", "directory"],
+    durableState: ["domain", "accounts", "parties", "directory", "scheduler"],
     statementsInside: ["statement", "statements", "oidcAdapter", "mojangAdapter", "roles"],
     networkIsName: ["router", "directory"],
     apiOptional: ["publicApi", "directory"],
@@ -769,7 +794,7 @@ export const minekube = Architecture.make({
     sandboxEsVersion: ["bundleRights"],
   },
 
-  triggers: {},
+  triggers: { durableState: { alchemyDomain: ["domain"] } },
   becomes: {
     networkRecord: ["name", "router", "directory"],
     defaultHost: ["freeTier", "grantAll"],
