@@ -18,6 +18,7 @@ const architecture = Architecture.make({
   },
   uses: { runtime: ["key"], service: ["runtime"] },
   realizes: { play: ["service"] },
+  acceptedThrough: { play: ["runtime"] },
   governs: { choice: ["key", "runtime", "service"] },
   triggers: {},
   becomes: { old: ["runtime"] },
@@ -37,10 +38,10 @@ const tree = (parts: Partial<Record<keyof Work.Tree, ReadonlyArray<string>>>): W
 const front = (state: Work.Tree, target: Option.Option<string> = Option.none()) =>
   Array.map(Work.next(architecture, state, target), (step) => `${step.kind} ${step.id} ${step.unblocks}`);
 
-it.effect("on an empty tree, a feature's acceptance comes first where it is the target, then the block that unblocks most", () =>
+it.effect("a feature's acceptance comes first once what it is driven through is built, before the blocks left", () =>
   Effect.sync(() => {
-    expect(front(tree({}))).toEqual(["build runtime 2"]);
-    expect(front(tree({}), Option.some("play"))).toEqual(["accept play 0", "build runtime 2"]);
+    expect(front(tree({}), Option.some("play"))).toEqual(["build runtime 2"]);
+    expect(front(tree({ built: ["runtime"] }), Option.some("play"))).toEqual(["accept play 0", "build service 1"]);
   }));
 
 it.effect("a block is next once the blocks it needs are built, and a feature's acceptance once all of its are", () =>

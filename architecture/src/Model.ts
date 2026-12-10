@@ -120,6 +120,9 @@ export type Tag = Node["_tag"];
 export const Uses = Schema.TaggedStruct("Uses", {});
 /** A feature is made real by a primitive or block. */
 export const Realizes = Schema.TaggedStruct("Realizes", {});
+
+/** A feature's acceptance drives it through this block, as its user would (a client, the CLI): the acceptance waits for it. */
+export const AcceptedThrough = Schema.TaggedStruct("AcceptedThrough", {});
 /** A decision shapes a node: it waits until the decision is settled. */
 export const Governs = Schema.TaggedStruct("Governs", {});
 /** An option, once selected, requires a node. */
@@ -134,7 +137,7 @@ export const Supports = Schema.TaggedStruct("Supports", {});
 /** A possibility is opened by a decision, block, primitive or feature. */
 export const EnabledBy = Schema.TaggedStruct("EnabledBy", {});
 
-export const Relation = Schema.Union([Uses, Realizes, Governs, Triggers, Becomes, Conflicts, Supports, EnabledBy]);
+export const Relation = Schema.Union([Uses, Realizes, AcceptedThrough, Governs, Triggers, Becomes, Conflicts, Supports, EnabledBy]);
 export type Relation = typeof Relation.Type;
 
 /** A node with its id, as the graphs hold it. */

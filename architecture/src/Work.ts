@@ -72,10 +72,12 @@ export const next: {
       return !tree.built.has(id) && ready ? [{ kind: "build", id, title: node.title, unblocks: unblocks(id) }] : [];
     }
     if (node._tag !== "Feature" || tree.accepted.has(id)) return [];
-    // The acceptance comes first, so the work on a feature starts from what its user sees; it is asked for where a
-    // target names the feature, or once the feature's blocks are built.
+    // A feature's acceptance is written as soon as what it drives the feature through is built, before the rest: the
+    // work then goes outside in, in the order dependencies allow.
     const ready = Array.every(blocksOf(id), (entry) => tree.built.has(entry.id));
-    if (!tree.specified.has(id)) return ready || Option.contains(target, id) ? [{ kind: "accept", id, title: node.title, unblocks: unblocks(id) }] : [];
+    const drivers = Array.filter(architecture.edges, (edge) => edge.from === id && edge.relation._tag === "AcceptedThrough");
+    const drivable = drivers.length === 0 ? ready : Array.every(drivers, (edge) => tree.built.has(edge.to));
+    if (!tree.specified.has(id)) return drivable ? [{ kind: "accept", id, title: node.title, unblocks: unblocks(id) }] : [];
     return ready ? [{ kind: "pass", id, title: node.title, unblocks: unblocks(id) }] : [];
   });
   const supported = (id: string) => Array.filter(architecture.edges, (edge) => edge.from === id && edge.relation._tag === "Supports" && tree.built.has(edge.to));

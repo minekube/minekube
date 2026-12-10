@@ -51,6 +51,8 @@ export interface Spec<N extends Nodes> {
   readonly uses: { readonly [I in IdsOf<N, "Block">]?: ReadonlyArray<UsableBy<N, I>> };
   /** What makes each feature real. Every feature, with at least one block or primitive. */
   readonly realizes: { readonly [I in IdsOf<N, "Feature">]: Array.NonEmptyReadonlyArray<Usable<N>> };
+  /** What a feature's acceptance drives it through, as its user would; its acceptance is written once these are built. */
+  readonly acceptedThrough?: { readonly [I in IdsOf<N, "Feature">]?: Array.NonEmptyReadonlyArray<IdsOf<N, "Block">> };
   /** What each decision shapes. Every decision governs at least one node. */
   readonly governs: { readonly [I in IdsOf<N, "Decision">]: Array.NonEmptyReadonlyArray<Exclude<keyof N & string, IdsOf<N, "Decision" | "Retired">>> };
   /** What an option requires once selected, by decision and option. */
@@ -72,7 +74,7 @@ export interface Architecture<N extends Nodes = Nodes> {
   readonly nodes: N;
   readonly entries: ReadonlyArray<Model.Entry>;
   readonly edges: ReadonlyArray<Model.Edge>;
-  /** Features, blocks and primitives, an edge from each to what it needs (`Realizes` and `Uses`). */
+  /** Features, blocks and primitives, an edge from each to what it needs (`Realizes`, `AcceptedThrough` and `Uses`). */
   readonly dependencies: Graph.DirectedGraph<Model.Entry, Model.Relation>;
   /** Every node and every edge. */
   readonly whole: Graph.DirectedGraph<Model.Entry, Model.Relation>;
@@ -92,7 +94,7 @@ const triggered = (table: Readonly<Record<string, Table | undefined>>): Array<Mo
     )
   );
 
-const dependency = (relation: Model.Relation) => relation._tag === "Uses" || relation._tag === "Realizes";
+const dependency = (relation: Model.Relation) => relation._tag === "Uses" || relation._tag === "Realizes" || relation._tag === "AcceptedThrough";
 
 /** Builds the graphs of any nodes and edges. */
 const fromParts = <N extends Nodes>(oldTree: string, nodes: N, edges: ReadonlyArray<Model.Edge>): Architecture<N> => {
@@ -118,6 +120,7 @@ export const make = <const N extends Nodes>(spec: Spec<N>): Architecture<N> =>
   fromParts<N>(spec.oldTree, spec.nodes, [
     ...pairs(spec.uses, Model.Uses.make({})),
     ...pairs(spec.realizes, Model.Realizes.make({})),
+    ...pairs(spec.acceptedThrough ?? {}, Model.AcceptedThrough.make({})),
     ...pairs(spec.governs, Model.Governs.make({})),
     ...triggered(spec.triggers),
     ...pairs(spec.becomes, Model.Becomes.make({})),
@@ -151,7 +154,7 @@ export const layerOf = (node: Model.Node): Option.Option<Model.Layer> => {
 /** Whether a ruling is settled: every principle, and decisions with a settled selection. */
 export const settled = (node: Model.Node): boolean => node._tag === "Principle" || (node._tag === "Decision" && Model.status(node) === "decided");
 
-/** Everything `id` needs, itself included, along `Uses` and `Realizes`. */
+/** Everything `id` needs, itself included, along `Uses`, `Realizes` and `AcceptedThrough`. */
 export const closure: {
   (id: string): (architecture: Architecture) => ReadonlyArray<Model.Entry>;
   (architecture: Architecture, id: string): ReadonlyArray<Model.Entry>;

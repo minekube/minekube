@@ -985,6 +985,10 @@ export const minekube = Architecture.make({
     playerBundles: ["fabricRuntime", "permissions", "transfer", "rollout"],
   },
 
+  acceptedThrough: {
+    // Our own client, launched to join by name as a player would (Quick Play), with its runtime to report what it sees.
+    joinByName: ["fabricRuntime"],
+  },
   governs: {
     testing: ["core", "alchemy", "lint", "examples"],
     jvmHostCode: ["platformJvm", "core", "runtimeCore"],
