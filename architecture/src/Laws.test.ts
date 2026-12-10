@@ -43,7 +43,7 @@ it.effect("a lawful architecture has no violations, decodes by its Schemas, and 
 it.effect("a cycle breaks acyclic, and check fails with it", () =>
   Effect.gen(function* () {
     const cyclic = Architecture.make({
-  oldTree: "test",
+      oldTree: "test",
       nodes: {
         key: { _tag: "Primitive", title: "Key", what: "w" },
         a: { _tag: "Block", layer: 2, title: "A", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["packages/a"] },
@@ -68,7 +68,7 @@ it.effect("a cycle breaks acyclic, and check fails with it", () =>
 it.effect("a block no feature needs breaks minimal; an ungoverned one breaks accountable", () =>
   Effect.sync(() => {
     const extra = Architecture.make({
-  oldTree: "test",
+      oldTree: "test",
       nodes: { ...nodes, unused: { _tag: "Block", layer: 2, title: "Unused", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["packages/unused"] } },
       uses: { runtime: ["key"], service: ["runtime"] },
       realizes: { play: ["service"] },
@@ -85,7 +85,7 @@ it.effect("a block no feature needs breaks minimal; an ungoverned one breaks acc
 it.effect("a block an option requires is lawful while the option is selected, and unused once another is", () =>
   Effect.sync(() => {
     const triggered = Architecture.make({
-  oldTree: "test",
+      oldTree: "test",
       nodes: { ...nodes, extra: { _tag: "Block", layer: 2, title: "Extra", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["packages/extra"] } },
       uses: { runtime: ["key"], service: ["runtime"], extra: ["key"] },
       realizes: { play: ["service"] },
@@ -105,7 +105,7 @@ it.effect("a block an option requires is lawful while the option is selected, an
 it.effect("a feature on nothing that runs breaks grounded", () =>
   Effect.sync(() => {
     const floating = Architecture.make({
-  oldTree: "test",
+      oldTree: "test",
       nodes: {
         idea: { _tag: "Block", layer: 3, title: "Idea", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["services/idea"] },
         play: { _tag: "Feature", title: "Play", story: "s" },
@@ -126,7 +126,7 @@ it.effect("a feature on nothing that runs breaks grounded", () =>
 it.effect("a selection without an alternative breaks justified", () =>
   Effect.sync(() => {
     const alone = Architecture.make({
-  oldTree: "test",
+      oldTree: "test",
       nodes: { ...nodes, choice: { ...decided, options: { chosen: { title: "c" } } } },
       uses: { runtime: ["key"], service: ["runtime"] },
       realizes: { play: ["service"] },
@@ -144,7 +144,7 @@ it.effect("a settled selection against a principle breaks consistent; a proposed
   Effect.sync(() => {
     const contradiction = (choice: typeof decided | typeof proposed) =>
       Architecture.make({
-  oldTree: "test",
+        oldTree: "test",
         nodes: { ...nodes, choice },
         uses: { runtime: ["key"], service: ["runtime"] },
         realizes: { play: ["service"] },
@@ -163,7 +163,7 @@ it.effect("a settled selection against a principle breaks consistent; a proposed
 it.effect("keeping a retired path unchanged breaks superseded", () =>
   Effect.sync(() => {
     const kept = Architecture.make({
-  oldTree: "test",
+      oldTree: "test",
       nodes: {
         ...nodes,
         runtime: { _tag: "Block", layer: 1, title: "Runtime", what: "w", runs: ["jvm"], origin: { _tag: "Old", change: "keep", paths: ["apps/runtime"] }, at: ["runtimes/runtime"] },

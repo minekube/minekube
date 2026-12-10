@@ -6,7 +6,7 @@ import { TestClock } from "effect/testing";
 describe("@effect/vitest on Bun", () => {
   it.effect("it.effect runs on Bun with a TestClock", () =>
     Effect.gen(function* () {
-      expect(typeof Bun.version).toBe("string");
+      expect(navigator.userAgent).toMatch(/^Bun\//);
       const fiber = yield* Effect.forkChild(Effect.sleep(Duration.hours(1)).pipe(Effect.as("woke")));
       yield* TestClock.adjust(Duration.hours(1));
       const woke = yield* Fiber.join(fiber);

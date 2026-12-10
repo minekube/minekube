@@ -19,6 +19,11 @@
     // No assertion talks the checker out of what it knows: values get real types, a Schema, or a narrowing check.
     "typescript/no-explicit-any": "error",
     "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }],
-    "typescript/no-non-null-assertion": "error"
+    "typescript/no-non-null-assertion": "error",
+    // A platform is reached through Effect's module for it, so code stays Effect code: Bun's server, files and sockets
+    // through @effect/platform-bun, HTTP through HttpClient. Effect.promise turns a rejection into a defect; a promise
+    // API with no Effect module is reached with Effect.tryPromise and a typed error.
+    "no-restricted-globals": ["error", { "name": "Bun", "message": "Use @effect/platform-bun (BunHttpServer, BunFileSystem, BunSocket, BunChildProcessSpawner …) so the code stays Effect code." }],
+    "no-restricted-properties": ["error", { "object": "Effect", "property": "promise", "message": "Use the platform's Effect module (HttpClient, FileSystem, Socket …), or Effect.tryPromise with a typed error." }]
   }
 }

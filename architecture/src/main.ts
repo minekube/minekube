@@ -1,16 +1,18 @@
 /**
  * `bun run architecture`: checks Minekube's architecture against every law and prints what follows from it.
  * `--json` prints the whole graph with its summary, encoded by its Schema, for pages that draw it; `--mermaid`
- * prints the dependency graph as a Mermaid flowchart.
+ * prints the dependency graph as a Mermaid flowchart; `--next [feature or block]` prints the front of the work, read
+ * from the tree (`Work`).
  */
 import { BunRuntime, BunServices } from "@effect/platform-bun";
-import { Array, Console, Effect, FileSystem, Option, Order, Path, Record, Schema } from "effect";
+import { Array, Console, Effect, FileSystem, Option, Order, Path, Record, Schema, String } from "effect";
 import * as Architecture from "./Architecture.ts";
 import * as Laws from "./Laws.ts";
 import { minekube } from "./minekube.ts";
 import * as Model from "./Model.ts";
 import { principleLaws } from "./principles.ts";
 import * as Report from "./Report.ts";
+import * as Work from "./Work.ts";
 
 const laws = Laws.all(principleLaws);
 
@@ -38,11 +40,60 @@ const alternatives = (architecture: Architecture.Architecture): ReadonlyArray<Re
     return Array.map(others, (option) => Report.whatIf(architecture, id, option, laws));
   });
 
+/** What the tree shows of the graph's work: which blocks hold code, which features have their story and pass it, which retired paths remain. */
+const readTree = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const at = (relative: string) => path.join(root, relative);
+  const exists = (relative: string) => fs.exists(at(relative)).pipe(Effect.orElseSucceed(() => false));
+  const read = (relative: string) => fs.readFileString(at(relative)).pipe(Effect.orElseSucceed(() => ""));
+  const owned = Array.flatMap(minekube.entries, ({ node }) => (node._tag === "Block" ? (node.at ?? []) : []));
+  // A block's folder holds code when it has a file beyond its briefs that no nested block owns.
+  const holdsCode = (folder: string) =>
+    Effect.gen(function* () {
+      const info = yield* fs.stat(at(folder));
+      if (info.type === "File") return true;
+      const nested = Array.filter(owned, String.startsWith(`${folder}/`));
+      const files = yield* fs.readDirectory(at(folder), { recursive: true });
+      const code = yield* Effect.filter(
+        Array.filter(files, (file) => !["AGENTS.md", "CLAUDE.md"].includes(path.basename(file)) && !Array.some(nested, (other) => String.startsWith(other)(`${folder}/${file}`))),
+        (file) => Effect.map(fs.stat(at(`${folder}/${file}`)), (stat) => stat.type === "File"),
+      );
+      return code.length > 0;
+    }).pipe(Effect.orElseSucceed(() => false));
+  const ids = <A>(effects: ReadonlyArray<Effect.Effect<Option.Option<string>, never, A>>) =>
+    Effect.map(Effect.all(effects, { concurrency: 8 }), (found) => new Set(Array.getSomes(found)));
+  const when = (id: string, holds: Effect.Effect<boolean>) => Effect.map(holds, (yes) => (yes ? Option.some(id) : Option.none()));
+  const built = yield* ids(Array.flatMap(minekube.entries, ({ id, node }) =>
+    node._tag === "Block" && node.at !== undefined ? [when(id, Effect.map(Effect.forEach(node.at, holdsCode, { concurrency: 4 }), Array.every((yes) => yes)))] : []
+  ));
+  const storied = yield* ids(Array.flatMap(minekube.entries, ({ id, node }) => (node._tag === "Feature" && node.acceptance !== undefined ? [when(id, exists(node.acceptance))] : [])));
+  const accepted = yield* ids(Array.flatMap(minekube.entries, ({ id, node }) =>
+    node._tag === "Feature" && node.acceptance !== undefined && storied.has(id) ? [when(id, Effect.map(read(node.acceptance), (text) => !String.includes(".fails(")(text)))] : []
+  ));
+  const lingering = yield* ids(Array.flatMap(minekube.entries, ({ id, node }) =>
+    node._tag === "Retired" ? [when(id, Effect.map(Effect.forEach(node.where, exists, { concurrency: 4 }), Array.some((yes) => yes)))] : []
+  ));
+  return { built, storied, accepted, lingering } satisfies Work.Tree;
+});
+
 const program = Effect.gen(function* () {
   yield* Architecture.validate(minekube);
   const violations = Laws.violations(minekube, laws);
   const summary = Report.summary(minekube);
   if (Array.contains(process.argv, "--mermaid")) return yield* Console.log(Report.mermaid(minekube));
+  const nextAt = process.argv.indexOf("--next");
+  if (nextAt >= 0) {
+    const target = Option.fromNullishOr(process.argv[nextAt + 1]);
+    if (Option.isSome(target) && !minekube.index.has(target.value)) return yield* Console.error(`No node ${target.value}`);
+    const tree = yield* readTree;
+    const steps = Work.next(minekube, tree, target);
+    const blocks = Array.filter(minekube.entries, ({ node }) => node._tag === "Block").length;
+    yield* Console.log(`Built: ${tree.built.size} of ${blocks} blocks; accepted: ${tree.accepted.size} of ${Record.size(Record.filter(minekube.nodes, (node) => node._tag === "Feature"))} features`);
+    yield* Console.log(Option.match(target, { onNone: () => `\nNext (${steps.length}):`, onSome: (id) => `\nNext for ${id} (${steps.length}):` }));
+    for (const { kind, id, title, unblocks } of steps) yield* Console.log(`  ${String.padEnd(6)(kind)} ${id}: ${title}${unblocks > 0 ? `, unblocks ${unblocks}` : ""}`);
+    return;
+  }
   if (Array.contains(process.argv, "--scaffold")) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
