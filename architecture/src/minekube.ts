@@ -748,6 +748,19 @@ export const minekube = Architecture.make({
       source: "user 2026-12-10",
     },
 
+    testing: {
+      _tag: "Decision",
+      question: "How is Minekube tested, and how does the tree know what is done?",
+      options: {
+        stories: { title: "Double loop. Outside, each feature's acceptance is its story at the user's boundary, written first and marked .fails until it works, so the run reports it done: effect/ui's Story, Scene and Play for rules and views, Alchemy's Test.make against the deployed stack (emulated locally with dev, or on a stage) for services and features, a Minecraft client for what a player sees. Inside, units come test by test while building. What others' code does is pinned by learning tests, so a finding is Tested wherever that is cheap. One runner: Vitest 5 with @effect/vitest, started on Bun." },
+        bunTest: { title: "bun:test, each test an Effect.runPromise", tradeoff: "Each test provides TestClock, Scope and Layers by hand, and neither effect/ui's nor Alchemy's test helpers build on it." },
+        unitsFirst: { title: "Every block's tests written before any code", tradeoff: "Fixes inner interfaces before building teaches them, and writes them twice." },
+        workersPool: { title: "Service tests inside workerd through Cloudflare's Vitest plugin as a second project", tradeoff: "A second pool to keep, where a service reached by URL is already tested on workerd by Alchemy's dev mode." },
+      },
+      selected: { option: "stories", why: "Tests are written the way Effect and Alchemy write their own, against what a user sees, so they survive changes inside; the same acceptance runs locally and against a stage, which makes local-like-remote a test; and done-ness comes from the run itself, with nothing to tick off by hand.", settled: true },
+      revisitWhen: "Vitest stops running in Bun; Alchemy's harness keeps lacking fails (an acceptance at that level gets it by a patch, sent upstream).",
+      source: "user 2026-12-10",
+    },
     jvmHostCode: {
       _tag: "Decision",
       question: "Where does the code go that only holds for a bundle inside a JVM?",
@@ -824,7 +837,13 @@ export const minekube = Architecture.make({
 
     // Findings: facts the architecture rests on.
     irohProxyUtils: { _tag: "Finding", claim: "n0's iroh-proxy-utils (0.3.0, work in progress) carries one HTTP/1.1 connection per iroh stream under ALPN iroh-http-proxy/1, as a CONNECT tunnel or an absolute-form request; n0 publishes nothing for HTTP/3 over iroh, the community's iroh-h3 (0.4.0) does.", evidence: { _tag: "Documented", url: "https://github.com/n0-computer/iroh-proxy-utils" }, date: "2026-12-10" },
-    bunUnixSocket: { _tag: "Finding", claim: "Bun's fetch over a Unix socket keeps the URL's host as Host; its WebSocket over ws+unix sends Host: localhost.", evidence: { _tag: "Measured", report: "architecture/evidence/2026-12-10-bun-unix-socket.md" }, date: "2026-12-10" },
+    bunUnixFetch: { _tag: "Finding", claim: "Bun's fetch over a Unix socket keeps the URL's host as Host, so a server on the socket can route by it.", evidence: { _tag: "Tested", file: "architecture/evidence/bun.test.ts", name: "fetch over a Unix socket keeps the URL's host as Host" }, date: "2026-12-10" },
+    bunUnixWebSocket: { _tag: "Finding", claim: "Bun's WebSocket over ws+unix sends Host: localhost, so a domain has to travel another way.", evidence: { _tag: "Tested", file: "architecture/evidence/bun.test.ts", name: "WebSocket over ws+unix sends Host: localhost" }, date: "2026-12-10" },
+    effectVitestOnBun: { _tag: "Finding", claim: "Vitest 5 with @effect/vitest runs in the Bun runtime (bun --bun vitest), with TestClock, TestConsole and a Scope per it.effect; Effect develops v4 the same way.", evidence: { _tag: "Tested", file: "architecture/evidence/vitest.test.ts", name: "it.effect runs on Bun with a TestClock" }, date: "2026-12-10" },
+    effectVitestFails: { _tag: "Finding", claim: "it.effect.fails passes while its body fails and fails the run once it passes, so a pending acceptance reports itself done.", evidence: { _tag: "Tested", file: "architecture/evidence/vitest.test.ts", name: "it.effect.fails passes while the story still fails" }, date: "2026-12-10" },
+    workerdInVitest: { _tag: "Finding", claim: "Cloudflare's @cloudflare/vitest-plugin (formerly vitest-pool-workers) runs the same test file inside workerd as a second Vitest project, with Vitest 5.", evidence: { _tag: "Measured", report: "architecture/evidence/2026-12-10-test-runners.md" }, date: "2026-12-10" },
+    alchemyTestLocal: { _tag: "Finding", claim: "Alchemy's Test.make with dev: true deploys a stack into local workerd, a test calls its URLs, and destroy removes it, in seconds and with nothing in the cloud; it builds on Vitest 5 and @effect/vitest, and has no fails mode.", evidence: { _tag: "Measured", report: "architecture/evidence/2026-12-10-test-runners.md" }, date: "2026-12-10" },
+    effectUiStories: { _tag: "Finding", claim: "effect/ui/testing tests a component at four depths: Story drives update with messages and holds Commands as data until a step resolves them, Scene checks the view, Play interacts on TestHost, Case names states for previews and tests.", evidence: { _tag: "Read", where: "effect 4.2, effect/ui/testing (Story.d.ts, Scene.d.ts, Play.d.ts, Case.d.ts)" }, date: "2026-12-10" },
     effectWebLayers: { _tag: "Finding", claim: "Effect's own layers run on web globals: FetchHttpClient on fetch, Socket.layerWebSocketConstructorGlobal on WebSocket, its scheduler and sleep on setTimeout; Effect.acquireDisposable scopes any Disposable.", evidence: { _tag: "Read", where: "effect 4.2.1, http/FetchHttpClient.ts, socket/Socket.ts, Scheduler.ts, Effect.ts" }, date: "2026-12-10" },
     preludeIsWebRuntime: { _tag: "Finding", claim: "The old prelude already makes a bundle's context a web runtime: timers through the host's scheduler on the main thread, fetch and WebSocket by the JDK, URL after the URL Standard, AbortController and EventTarget after the DOM Standard, TextEncoder, performance, console.", evidence: { _tag: "Read", where: "old tree, packages/sdk/runtime/src/prelude.ts" }, date: "2026-12-10" },
     postcardPositional: { _tag: "Finding", claim: "postcard's wire format is stable since 1.0, positional and not self-describing: fields carry no names, so adding or reordering one breaks older peers.", evidence: { _tag: "Documented", url: "https://postcard.jamesmunns.com/wire-format" }, date: "2026-12-10" },
@@ -856,6 +875,9 @@ export const minekube = Architecture.make({
     alchemyConfigOnly: { _tag: "Finding", claim: "Alchemy v2 beta.88 misses a change of configuration alone: Worker env read from Effect Config in init does not show in the plan; declared as props it does.", evidence: { _tag: "Documented", url: "https://github.com/alchemy-run/alchemy/issues/1850" }, date: "2026-12-09" },
 
     // Possibilities: what the architecture opens without planning it.
+    domainStories: { _tag: "Possibility", title: "Services proven as models", story: "A service's domain is written as Alchemy models, its rules tested as given/when/then stories and its invariants proven by Verify.model.", waitsFor: "A service whose rules are worth modelling, and its own decision." },
+    playerStories: { _tag: "Possibility", title: "Stories a player tells", story: "An acceptance drives a headless Minecraft client against the dev network, as a player would." },
+    workersInVitest: { _tag: "Possibility", title: "Unit tests inside workerd", story: "A module that must hold on Workers runs its unit tests in workerd too, through Cloudflare's Vitest plugin.", waitsFor: "A difference between Bun and workerd that a service's acceptance misses." },
     http3OverIroh: { _tag: "Possibility", title: "HTTP/3 over iroh", story: "Calls between nodes multiplex on one connection with compressed headers, through iroh-h3 or an n0 equivalent.", waitsFor: "iroh-h3 maturing, or n0 offering it." },
     webTransportBrowsers: { _tag: "Possibility", title: "Browsers reach services by WebTransport", story: "A browser opens bidirectional streams to a service on a node, as web-transport-iroh allows.", waitsFor: "A WebTransport socket in Effect." },
     compatibilityDate: { _tag: "Possibility", title: "A compatibility date per bundle", story: "A bundle names the runtime behaviour it was built for, as a Worker's compatibility_date, so a runtime update can change a global without changing it under older bundles.", waitsFor: "A change to a global that would break existing bundles." },
@@ -964,6 +986,7 @@ export const minekube = Architecture.make({
   },
 
   governs: {
+    testing: ["core", "alchemy", "lint", "examples"],
     jvmHostCode: ["platformJvm", "core", "runtimeCore"],
     nodeProtocol: ["node", "httpIdentity", "jvmConnector", "rustCore"],
     useEffect: ["everythingIsEffectCode", "core", "capabilities", "release", "httpIdentity", "subdomains", "iam", "hosting", "parties", "presence", "storage", "cli", "hostAgent", "lint"],
@@ -1019,7 +1042,13 @@ export const minekube = Architecture.make({
   ],
   supports: {
     irohProxyUtils: ["rpcInsideHttpOutside", "node"],
-    bunUnixSocket: ["rpcInsideHttpOutside", "nodeProtocol"],
+    bunUnixFetch: ["rpcInsideHttpOutside", "nodeProtocol"],
+    bunUnixWebSocket: ["rpcInsideHttpOutside"],
+    effectVitestOnBun: ["testing"],
+    effectVitestFails: ["testing"],
+    workerdInVitest: ["testing"],
+    alchemyTestLocal: ["testing", "alchemy"],
+    effectUiStories: ["testing", "core"],
     effectWebLayers: ["jvmHostCode"],
     preludeIsWebRuntime: ["jvmHostCode", "runtimeCore"],
     postcardPositional: ["nodeProtocol"],
@@ -1051,6 +1080,9 @@ export const minekube = Architecture.make({
     alchemyConfigOnly: ["alchemy", "alchemyConfig"],
   },
   enabledBy: {
+    domainStories: ["testing", "alchemy"],
+    playerStories: ["testing"],
+    workersInVitest: ["testing"],
     http3OverIroh: ["rpcInsideHttpOutside", "node"],
     webTransportBrowsers: ["rpcInsideHttpOutside", "node"],
     compatibilityDate: ["jvmHostCode", "runtimeCore"],

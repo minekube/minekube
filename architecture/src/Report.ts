@@ -129,6 +129,8 @@ const section = (heading: string, lines: ReadonlyArray<string>): ReadonlyArray<s
 /** How a finding is known, in a few words. */
 const evidenceOf = (evidence: Model.Evidence): string => {
   switch (evidence._tag) {
+    case "Tested":
+      return `tested, \`${evidence.file}\` "${evidence.name}"`;
     case "Measured":
       return `measured, \`${evidence.report}\``;
     case "Documented":

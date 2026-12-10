@@ -13,6 +13,7 @@ What a bundle builds on anywhere, free of any runtime: Bundle, Mount, Recording,
 
 ## Decisions
 
+- How is Minekube tested, and how does the tree know what is done? (`testing`): Double loop. Outside, each feature's acceptance is its story at the user's boundary, written first and marked .fails until it works, so the run reports it done: effect/ui's Story, Scene and Play for rules and views, Alchemy's Test.make against the deployed stack (emulated locally with dev, or on a stage) for services and features, a Minecraft client for what a player sees. Inside, units come test by test while building. What others' code does is pinned by learning tests, so a finding is Tested wherever that is cheap. One runner: Vitest 5 with @effect/vitest, started on Bun.
 - Where does the code go that only holds for a bundle inside a JVM? (`jvmHostCode`): The runtime is a web runtime and has no contract of its own: web globals after WinterTC (timers, fetch, WebSocket, URL, AbortController, TextEncoder, console, reportError) and import.meta.hot live in the runtime's prelude; game time comes from the platform's API, tokens from capabilities over the connector; @minekube/platform-jvm holds only Java interop and the connector protocol; AutoCloseable becomes Disposable, so Effect.acquireDisposable replaces Jvm.acquire; the core minekube is free of any runtime.
 - How is our TypeScript written? (`useEffect`): With Effect everywhere: no async/await, no try/catch, no assertions; Schema, Layer, Scope.
 - How is a game's logic written? (`effectUi`): As an effect/ui component: model, messages, update, Commands; a host-free logic half.
@@ -20,6 +21,11 @@ What a bundle builds on anywhere, free of any runtime: Bundle, Mount, Recording,
 
 ## Findings
 
+- Vitest 5 with @effect/vitest runs in the Bun runtime (bun --bun vitest), with TestClock, TestConsole and a Scope per it.effect; Effect develops v4 the same way. (tested, `architecture/evidence/vitest.test.ts` "it.effect runs on Bun with a TestClock", 2026-12-10)
+- it.effect.fails passes while its body fails and fails the run once it passes, so a pending acceptance reports itself done. (tested, `architecture/evidence/vitest.test.ts` "it.effect.fails passes while the story still fails", 2026-12-10)
+- Cloudflare's @cloudflare/vitest-plugin (formerly vitest-pool-workers) runs the same test file inside workerd as a second Vitest project, with Vitest 5. (measured, `architecture/evidence/2026-12-10-test-runners.md`, 2026-12-10)
+- Alchemy's Test.make with dev: true deploys a stack into local workerd, a test calls its URLs, and destroy removes it, in seconds and with nothing in the cloud; it builds on Vitest 5 and @effect/vitest, and has no fails mode. (measured, `architecture/evidence/2026-12-10-test-runners.md`, 2026-12-10)
+- effect/ui/testing tests a component at four depths: Story drives update with messages and holds Commands as data until a step resolves them, Scene checks the view, Play interacts on TestHost, Case names states for previews and tests. (read in effect 4.2, effect/ui/testing (Story.d.ts, Scene.d.ts, Play.d.ts, Case.d.ts), 2026-12-10)
 - Effect's own layers run on web globals: FetchHttpClient on fetch, Socket.layerWebSocketConstructorGlobal on WebSocket, its scheduler and sleep on setTimeout; Effect.acquireDisposable scopes any Disposable. (read in effect 4.2.1, http/FetchHttpClient.ts, socket/Socket.ts, Scheduler.ts, Effect.ts, 2026-12-10)
 - The old prelude already makes a bundle's context a web runtime: timers through the host's scheduler on the main thread, fetch and WebSocket by the JDK, URL after the URL Standard, AbortController and EventTarget after the DOM Standard, TextEncoder, performance, console. (read in old tree, packages/sdk/runtime/src/prelude.ts, 2026-12-10)
 - effect/ui cannot run a whole component in a worker; only Commands move. (read in effect 4.2.1, ui/, 2026-12-09)
@@ -28,6 +34,9 @@ What a bundle builds on anywhere, free of any runtime: Bundle, Mount, Recording,
 
 ## Possibilities
 
+- Services proven as models: A service's domain is written as Alchemy models, its rules tested as given/when/then stories and its invariants proven by Verify.model. Waits for: A service whose rules are worth modelling, and its own decision.
+- Stories a player tells: An acceptance drives a headless Minecraft client against the dev network, as a player would.
+- Unit tests inside workerd: A module that must hold on Workers runs its unit tests in workerd too, through Cloudflare's Vitest plugin. Waits for: A difference between Bun and workerd that a service's acceptance misses.
 - A compatibility date per bundle: A bundle names the runtime behaviour it was built for, as a Worker's compatibility_date, so a runtime update can change a global without changing it under older bundles. Waits for: A change to a global that would break existing bundles.
 
 ## Modules

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, it } from "@effect/vitest";
 import { Array, Effect, Exit } from "effect";
 import * as Architecture from "./Architecture.ts";
 import * as Laws from "./Laws.ts";
@@ -33,15 +33,15 @@ const lawful = Architecture.make({
 
 const names = (architecture: Architecture.Architecture) => Array.map(Laws.violations(architecture, Laws.structural), (violation) => violation.law);
 
-test("a lawful architecture has no violations, decodes by its Schemas, and check succeeds", () =>
-  Effect.runPromise(Effect.gen(function* () {
+it.effect("a lawful architecture has no violations, decodes by its Schemas, and check succeeds", () =>
+  Effect.gen(function* () {
     expect(names(lawful)).toEqual([]);
     yield* Architecture.validate(lawful);
     yield* Laws.check(lawful, Laws.structural);
-  })));
+  }));
 
-test("a cycle breaks acyclic, and check fails with it", () =>
-  Effect.runPromise(Effect.gen(function* () {
+it.effect("a cycle breaks acyclic, and check fails with it", () =>
+  Effect.gen(function* () {
     const cyclic = Architecture.make({
   oldTree: "test",
       nodes: {
@@ -63,10 +63,10 @@ test("a cycle breaks acyclic, and check fails with it", () =>
     expect(names(cyclic)).toEqual(["acyclic"]);
     const exit = yield* Effect.exit(Laws.check(cyclic, Laws.structural));
     expect(Exit.isFailure(exit)).toBe(true);
-  })));
+  }));
 
-test("a block no feature needs breaks minimal; an ungoverned one breaks accountable", () =>
-  Effect.runPromise(Effect.sync(() => {
+it.effect("a block no feature needs breaks minimal; an ungoverned one breaks accountable", () =>
+  Effect.sync(() => {
     const extra = Architecture.make({
   oldTree: "test",
       nodes: { ...nodes, unused: { _tag: "Block", layer: 2, title: "Unused", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["packages/unused"] } },
@@ -80,10 +80,10 @@ test("a block no feature needs breaks minimal; an ungoverned one breaks accounta
       enabledBy: {},
     });
     expect(names(extra)).toEqual(["minimal", "accountable"]);
-  })));
+  }));
 
-test("a block an option requires is lawful while the option is selected, and unused once another is", () =>
-  Effect.runPromise(Effect.sync(() => {
+it.effect("a block an option requires is lawful while the option is selected, and unused once another is", () =>
+  Effect.sync(() => {
     const triggered = Architecture.make({
   oldTree: "test",
       nodes: { ...nodes, extra: { _tag: "Block", layer: 2, title: "Extra", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["packages/extra"] } },
@@ -100,10 +100,10 @@ test("a block an option requires is lawful while the option is selected, and unu
     const other = Report.whatIf(triggered, "choice", "other", Laws.structural);
     expect(other.drops).toEqual(["extra"]);
     expect(Array.map(other.breaks, (violation) => violation.law)).toEqual(["minimal", "accountable"]);
-  })));
+  }));
 
-test("a feature on nothing that runs breaks grounded", () =>
-  Effect.runPromise(Effect.sync(() => {
+it.effect("a feature on nothing that runs breaks grounded", () =>
+  Effect.sync(() => {
     const floating = Architecture.make({
   oldTree: "test",
       nodes: {
@@ -121,10 +121,10 @@ test("a feature on nothing that runs breaks grounded", () =>
       enabledBy: {},
     });
     expect(names(floating)).toEqual(["grounded"]);
-  })));
+  }));
 
-test("a selection without an alternative breaks justified", () =>
-  Effect.runPromise(Effect.sync(() => {
+it.effect("a selection without an alternative breaks justified", () =>
+  Effect.sync(() => {
     const alone = Architecture.make({
   oldTree: "test",
       nodes: { ...nodes, choice: { ...decided, options: { chosen: { title: "c" } } } },
@@ -138,10 +138,10 @@ test("a selection without an alternative breaks justified", () =>
       enabledBy: {},
     });
     expect(names(alone)).toEqual(["justified"]);
-  })));
+  }));
 
-test("a settled selection against a principle breaks consistent; a proposed one, or another option, does not", () =>
-  Effect.runPromise(Effect.sync(() => {
+it.effect("a settled selection against a principle breaks consistent; a proposed one, or another option, does not", () =>
+  Effect.sync(() => {
     const contradiction = (choice: typeof decided | typeof proposed) =>
       Architecture.make({
   oldTree: "test",
@@ -158,10 +158,10 @@ test("a settled selection against a principle breaks consistent; a proposed one,
     expect(names(contradiction(decided))).toEqual(["consistent"]);
     expect(names(contradiction(proposed))).toEqual([]);
     expect(names(Architecture.select(contradiction(decided), "choice", "other"))).toEqual([]);
-  })));
+  }));
 
-test("keeping a retired path unchanged breaks superseded", () =>
-  Effect.runPromise(Effect.sync(() => {
+it.effect("keeping a retired path unchanged breaks superseded", () =>
+  Effect.sync(() => {
     const kept = Architecture.make({
   oldTree: "test",
       nodes: {
@@ -179,10 +179,10 @@ test("keeping a retired path unchanged breaks superseded", () =>
       enabledBy: {},
     });
     expect(names(kept)).toEqual(["superseded"]);
-  })));
+  }));
 
-test("a module of the core that uses a platform breaks contained", () =>
-  Effect.runPromise(Effect.sync(() => {
+it.effect("a module of the core that uses a platform breaks contained", () =>
+  Effect.sync(() => {
     const leaky = Architecture.make({
       oldTree: "test",
       nodes: {
@@ -201,10 +201,10 @@ test("a module of the core that uses a platform breaks contained", () =>
       enabledBy: {},
     });
     expect(names(leaky)).toEqual(["contained"]);
-  })));
+  }));
 
-test("a possibility opened by an undecided decision breaks possible", () =>
-  Effect.runPromise(Effect.sync(() => {
+it.effect("a possibility opened by an undecided decision breaks possible", () =>
+  Effect.sync(() => {
     const early = Architecture.make({
       oldTree: "test",
       nodes: {
@@ -223,7 +223,7 @@ test("a possibility opened by an undecided decision breaks possible", () =>
     });
     expect(names(early)).toEqual([]);
     expect(names(Architecture.select(early, "choice", "chosen"))).toEqual(["possible"]);
-  })));
+  }));
 
 // What the type checker refuses: `bun run check` fails if any of these compiles.
 const spec = { oldTree: "test", nodes, uses: {}, realizes: { play: ["service"] }, governs: { choice: ["key"] }, triggers: {}, becomes: {}, conflicts: [], supports: {}, enabledBy: {} } as const;

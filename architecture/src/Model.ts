@@ -57,6 +57,8 @@ export const Feature = Schema.TaggedStruct("Feature", {
   core: Schema.optionalKey(Schema.Literal(true)),
   /** An operator's capability: a service, the CLI and the config surface all offer it. */
   operator: Schema.optionalKey(Schema.Literal(true)),
+  /** The test file of its acceptance: its story at the user's boundary, `.fails` until the feature works. */
+  acceptance: Schema.optionalKey(Text),
 });
 export type Feature = typeof Feature.Type;
 
@@ -93,6 +95,8 @@ const Day = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
  * docs at a URL), or read in someone's source code.
  */
 export const Evidence = Schema.Union([
+  /** A test in the tree that shows it on every run: if the world changes, the commit goes red. Preferred wherever it is cheap to repeat. */
+  Schema.TaggedStruct("Tested", { file: Text, name: Text }),
   Schema.TaggedStruct("Measured", { report: Text }),
   Schema.TaggedStruct("Documented", { url: Text }),
   Schema.TaggedStruct("Read", { where: Text }),

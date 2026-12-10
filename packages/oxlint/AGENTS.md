@@ -13,6 +13,21 @@ Lint rules for bundles: Java.type at top level, no package objects.
 
 ## Decisions
 
+- How is Minekube tested, and how does the tree know what is done? (`testing`): Double loop. Outside, each feature's acceptance is its story at the user's boundary, written first and marked .fails until it works, so the run reports it done: effect/ui's Story, Scene and Play for rules and views, Alchemy's Test.make against the deployed stack (emulated locally with dev, or on a stage) for services and features, a Minecraft client for what a player sees. Inside, units come test by test while building. What others' code does is pinned by learning tests, so a finding is Tested wherever that is cheap. One runner: Vitest 5 with @effect/vitest, started on Bun.
 - How is our TypeScript written? (`useEffect`): With Effect everywhere: no async/await, no try/catch, no assertions; Schema, Layer, Scope.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
+
+## Findings
+
+- Vitest 5 with @effect/vitest runs in the Bun runtime (bun --bun vitest), with TestClock, TestConsole and a Scope per it.effect; Effect develops v4 the same way. (tested, `architecture/evidence/vitest.test.ts` "it.effect runs on Bun with a TestClock", 2026-12-10)
+- it.effect.fails passes while its body fails and fails the run once it passes, so a pending acceptance reports itself done. (tested, `architecture/evidence/vitest.test.ts` "it.effect.fails passes while the story still fails", 2026-12-10)
+- Cloudflare's @cloudflare/vitest-plugin (formerly vitest-pool-workers) runs the same test file inside workerd as a second Vitest project, with Vitest 5. (measured, `architecture/evidence/2026-12-10-test-runners.md`, 2026-12-10)
+- Alchemy's Test.make with dev: true deploys a stack into local workerd, a test calls its URLs, and destroy removes it, in seconds and with nothing in the cloud; it builds on Vitest 5 and @effect/vitest, and has no fails mode. (measured, `architecture/evidence/2026-12-10-test-runners.md`, 2026-12-10)
+- effect/ui/testing tests a component at four depths: Story drives update with messages and holds Commands as data until a step resolves them, Scene checks the view, Play interacts on TestHost, Case names states for previews and tests. (read in effect 4.2, effect/ui/testing (Story.d.ts, Scene.d.ts, Play.d.ts, Case.d.ts), 2026-12-10)
+
+## Possibilities
+
+- Services proven as models: A service's domain is written as Alchemy models, its rules tested as given/when/then stories and its invariants proven by Verify.model. Waits for: A service whose rules are worth modelling, and its own decision.
+- Stories a player tells: An acceptance drives a headless Minecraft client against the dev network, as a player would.
+- Unit tests inside workerd: A module that must hold on Workers runs its unit tests in workerd too, through Cloudflare's Vitest plugin. Waits for: A difference between Bun and workerd that a service's acceptance misses.
 <!-- /brief -->

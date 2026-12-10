@@ -19,7 +19,7 @@ What node, the JVM connector and TypeScript share: the edge's wire protocol (the
 
 ## Findings
 
-- Bun's fetch over a Unix socket keeps the URL's host as Host; its WebSocket over ws+unix sends Host: localhost. (measured, `architecture/evidence/2026-12-10-bun-unix-socket.md`, 2026-12-10)
+- Bun's fetch over a Unix socket keeps the URL's host as Host, so a server on the socket can route by it. (tested, `architecture/evidence/bun.test.ts` "fetch over a Unix socket keeps the URL's host as Host", 2026-12-10)
 - postcard's wire format is stable since 1.0, positional and not self-describing: fields carry no names, so adding or reordering one breaks older peers. (https://postcard.jamesmunns.com/wire-format, 2026-12-10)
 - irpc defines a protocol as Rust enums, passes messages in process through channels without serializing, and between processes as postcard over QUIC; iroh-blobs and iroh-gossip expose their APIs with it. (https://github.com/n0-computer/irpc, 2026-12-10)
 - The old connector binds its Rust C ABI through FFM (final since Java 22): a critical downcall per packet, upcalls for sessions and data; it stopped three times with 50 players over a real relay without crashing, and needs --enable-native-access to run without a warning. (read in old tree, docs/connector.md and runtimes/core Native.kt, 2026-12-10)

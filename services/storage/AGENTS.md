@@ -21,7 +21,8 @@ Each domain's tracker and anchor: keeps blobs available (pinning) while those wh
 ## Findings
 
 - n0's iroh-proxy-utils (0.3.0, work in progress) carries one HTTP/1.1 connection per iroh stream under ALPN iroh-http-proxy/1, as a CONNECT tunnel or an absolute-form request; n0 publishes nothing for HTTP/3 over iroh, the community's iroh-h3 (0.4.0) does. (https://github.com/n0-computer/iroh-proxy-utils, 2026-12-10)
-- Bun's fetch over a Unix socket keeps the URL's host as Host; its WebSocket over ws+unix sends Host: localhost. (measured, `architecture/evidence/2026-12-10-bun-unix-socket.md`, 2026-12-10)
+- Bun's fetch over a Unix socket keeps the URL's host as Host, so a server on the socket can route by it. (tested, `architecture/evidence/bun.test.ts` "fetch over a Unix socket keeps the URL's host as Host", 2026-12-10)
+- Bun's WebSocket over ws+unix sends Host: localhost, so a domain has to travel another way. (tested, `architecture/evidence/bun.test.ts` "WebSocket over ws+unix sends Host: localhost", 2026-12-10)
 - An iroh-gossip message is at most 4096 bytes by default, configurable down to 512. (read in iroh-gossip, proto.rs and net.rs, 2026-12-09)
 - Workers open TCP sockets but no UDP, so they cannot speak iroh; a browser reaches iroh only through a relay. (https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/, 2026-12-09)
 - Effect RPC serializes as JSON, NDJSON, SchemaBinary or JSON-RPC 2.0: with Effect's extensions for stream chunks, interrupts and pings, or strict for plain JSON-RPC peers without streams; OpenRpc.fromRpcGroup describes a group as an OpenRPC 1.3.2 document; HttpApi has no WebSockets. (read in effect 4.2.1, rpc/ and http-api/, 2026-12-09)

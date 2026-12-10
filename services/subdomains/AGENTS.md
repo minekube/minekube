@@ -24,7 +24,8 @@ Hands out names in a zone its operator owns (arena.g.minekube.net): writes the C
 ## Findings
 
 - n0's iroh-proxy-utils (0.3.0, work in progress) carries one HTTP/1.1 connection per iroh stream under ALPN iroh-http-proxy/1, as a CONNECT tunnel or an absolute-form request; n0 publishes nothing for HTTP/3 over iroh, the community's iroh-h3 (0.4.0) does. (https://github.com/n0-computer/iroh-proxy-utils, 2026-12-10)
-- Bun's fetch over a Unix socket keeps the URL's host as Host; its WebSocket over ws+unix sends Host: localhost. (measured, `architecture/evidence/2026-12-10-bun-unix-socket.md`, 2026-12-10)
+- Bun's fetch over a Unix socket keeps the URL's host as Host, so a server on the socket can route by it. (tested, `architecture/evidence/bun.test.ts` "fetch over a Unix socket keeps the URL's host as Host", 2026-12-10)
+- Bun's WebSocket over ws+unix sends Host: localhost, so a domain has to travel another way. (tested, `architecture/evidence/bun.test.ts` "WebSocket over ws+unix sends Host: localhost", 2026-12-10)
 - A z32 key is 52 characters and a DNS label may have 63, so a key is the first label of a CNAME or SRV target. (https://www.rfc-editor.org/rfc/rfc1035, 2026-12-09)
 - atproto binds a handle to an identity by a _atproto TXT record or /.well-known, checked back from the identity: a standard for name to key without DNSSEC. (https://atproto.com/specs/handle, 2026-12-09)
 - Workers open TCP sockets but no UDP, so they cannot speak iroh; a browser reaches iroh only through a relay. (https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/, 2026-12-09)
