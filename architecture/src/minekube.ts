@@ -165,7 +165,7 @@ export const minekube = Architecture.make({
       _tag: "Block",
       layer: 1,
       title: "Runtime core",
-      what: "GraalJS in the server: one context per bundle, load and swap on save, JS kept on the server thread, Effect's Clock and scheduling.",
+      what: "GraalJS in the server: one context per bundle, load and swap on save, JS kept on the server thread. Each context is a web runtime after WinterTC's Minimum Common API, its prelude in the jar: timers on the server thread, fetch and WebSocket by the JDK, URL, AbortController, TextEncoder, console, reportError, and import.meta.hot for state across a swap; an AutoCloseable host object is Disposable. No contract of its own: a bundle sees web standards, Effect and its platform's API.",
       runs: ["jvm"],
       origin: { _tag: "Old", change: "rework", paths: ["apps/runtimes/core/src/main"] }, at: ["runtimes/core"],
     },
@@ -219,9 +219,17 @@ export const minekube = Architecture.make({
       _tag: "Block",
       layer: 2,
       title: "Core",
-      what: "What every runtime gives a bundle: Bundle, Mount, Jvm.attempt, Recording, Story tests.",
-      runs: ["graaljs", ts],
-      origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/runtime"] }, at: ["packages/minekube"],
+      what: "What a bundle builds on anywhere, free of any runtime: Bundle, Mount, Recording, Story tests, and the core modules; it runs on GraalJS, Bun and Workers alike.",
+      runs: ["graaljs", ts, "workers"],
+      origin: { _tag: "Old", change: "rework", paths: ["packages/sdk/runtime"] }, at: ["packages/minekube"],
+    },
+    platformJvm: {
+      _tag: "Block",
+      layer: 2,
+      title: "JVM platform",
+      what: "What only holds inside a JVM: Jvm.attempt for checked exceptions, fromJava and toJava over the generated Schemas, the typed Java global, and the RpcClient protocol to the server's connector. The platforms of Paper, Minestom, Velocity and the client build on it, as Effect's platform-bun on platform-node-shared.",
+      runs: ["graaljs"],
+      origin: { _tag: "Old", change: "rework", paths: ["packages/sdk/runtime/src/Jvm.ts", "packages/sdk/runtime/src/Values.ts", "packages/sdk/runtime/src/java.ts"] }, at: ["packages/platform/jvm"],
     },
     platformPaper: { _tag: "Block", layer: 2, title: "Paper platform", what: "Paper's native API for games, with Effect.", runs: ["graaljs"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/paper"] }, at: ["packages/platform/paper"] },
     platformMinestom: { _tag: "Block", layer: 2, title: "Minestom platform", what: "Minestom's native API for games.", runs: ["graaljs"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/minestom"] }, at: ["packages/platform/minestom"] },
@@ -738,6 +746,20 @@ export const minekube = Architecture.make({
       source: "user 2026-12-10",
     },
 
+    jvmHostCode: {
+      _tag: "Decision",
+      question: "Where does the code go that only holds for a bundle inside a JVM?",
+      options: {
+        webRuntime: { title: "The runtime is a web runtime and has no contract of its own: web globals after WinterTC (timers, fetch, WebSocket, URL, AbortController, TextEncoder, console, reportError) and import.meta.hot live in the runtime's prelude; game time comes from the platform's API, tokens from capabilities over the connector; @minekube/platform-jvm holds only Java interop and the connector protocol; AutoCloseable becomes Disposable, so Effect.acquireDisposable replaces Jvm.acquire; the core minekube is free of any runtime." },
+        platformGraaljs: { title: "A package @minekube/platform-graaljs with host, Java interop, prelude and polyfills", tradeoff: "Polyfills compiled into every bundle and fixed only with its next build; a hand-written host contract between Kotlin and TypeScript; named after the engine." },
+        graaljsOutside: { title: "A package @minekube/graaljs outside the platform family", tradeoff: "As platformGraaljs, and against Effect's placing of runtimes under platform-*." },
+        asIs: { title: "Keep it in the core, with lint exceptions", tradeoff: "The core knows the JVM; a service on Workers pulls JVM types; the graph keeps an edge from the core to a runtime." },
+      },
+      selected: { option: "webRuntime", why: "Bun, Deno and Workers give fetch without a package, and Effect's own FetchHttpClient, WebSocket socket and setTimeout scheduler then work unchanged; what is left of our own is what is truly JVM-only; one concept fewer between Kotlin and TypeScript.", settled: true },
+      revisitWhen: "A check fails: the build keeps import.meta.hot in production (else a tiny hot module of the same shape in platform-jvm); GraalJS gives AutoCloseable host objects Symbol.dispose; a standard Worker global carries Effect's browser worker layer.",
+      source: "user 2026-12-10",
+    },
+
     // Decisions still open.
     playerFreedom: {
       _tag: "Decision",
@@ -799,6 +821,8 @@ export const minekube = Architecture.make({
     },
 
     // Findings: facts the architecture rests on.
+    effectWebLayers: { _tag: "Finding", claim: "Effect's own layers run on web globals: FetchHttpClient on fetch, Socket.layerWebSocketConstructorGlobal on WebSocket, its scheduler and sleep on setTimeout; Effect.acquireDisposable scopes any Disposable.", evidence: { _tag: "Read", where: "effect 4.2.1, http/FetchHttpClient.ts, socket/Socket.ts, Scheduler.ts, Effect.ts" }, date: "2026-12-10" },
+    preludeIsWebRuntime: { _tag: "Finding", claim: "The old prelude already makes a bundle's context a web runtime: timers through the host's scheduler on the main thread, fetch and WebSocket by the JDK, URL after the URL Standard, AbortController and EventTarget after the DOM Standard, TextEncoder, performance, console.", evidence: { _tag: "Read", where: "old tree, packages/sdk/runtime/src/prelude.ts" }, date: "2026-12-10" },
     postcardPositional: { _tag: "Finding", claim: "postcard's wire format is stable since 1.0, positional and not self-describing: fields carry no names, so adding or reordering one breaks older peers.", evidence: { _tag: "Documented", url: "https://postcard.jamesmunns.com/wire-format" }, date: "2026-12-10" },
     irpcModel: { _tag: "Finding", claim: "irpc defines a protocol as Rust enums, passes messages in process through channels without serializing, and between processes as postcard over QUIC; iroh-blobs and iroh-gossip expose their APIs with it.", evidence: { _tag: "Documented", url: "https://github.com/n0-computer/irpc" }, date: "2026-12-10" },
     connectorFfm: { _tag: "Finding", claim: "The old connector binds its Rust C ABI through FFM (final since Java 22): a critical downcall per packet, upcalls for sessions and data; it stopped three times with 50 players over a real relay without crashing, and needs --enable-native-access to run without a warning.", evidence: { _tag: "Read", where: "old tree, docs/connector.md and runtimes/core Native.kt" }, date: "2026-12-10" },
@@ -828,6 +852,7 @@ export const minekube = Architecture.make({
     alchemyConfigOnly: { _tag: "Finding", claim: "Alchemy v2 beta.88 misses a change of configuration alone: Worker env read from Effect Config in init does not show in the plan; declared as props it does.", evidence: { _tag: "Documented", url: "https://github.com/alchemy-run/alchemy/issues/1850" }, date: "2026-12-09" },
 
     // Possibilities: what the architecture opens without planning it.
+    compatibilityDate: { _tag: "Possibility", title: "A compatibility date per bundle", story: "A bundle names the runtime behaviour it was built for, as a Worker's compatibility_date, so a runtime update can change a global without changing it under older bundles.", waitsFor: "A change to a global that would break existing bundles." },
     effectIrpc: { _tag: "Possibility", title: "Effect speaks irpc", story: "With an Effect binding for irpc, Effect programs call iroh-blobs' and iroh-gossip's own APIs directly, without the node wrapping them; our own contracts stay JSON-RPC.", waitsFor: "An Effect binding for irpc and postcard." },
     ociApi: { _tag: "Possibility", title: "OCI Distribution API on storage", story: "storage keeps a sha256 beside each BLAKE3 hash, a release is a manifest, a domain's latest a tag, signatures referrers and the capability the bearer token: oras pushes from CI and companies mirror bundles into their registries as further providers." },
     serverPlayerBundles: { _tag: "Possibility", title: "A player's bundles on a domain's server", story: "A domain offers a narrow contract and runs a player's own bundle for that player alone, as browsers give extensions an API.", waitsFor: "Sandbox and rights built, and domains asking for it." },
@@ -843,6 +868,7 @@ export const minekube = Architecture.make({
     edgeOnlyMachines: { _tag: "Possibility", title: "Machines that only run an edge", story: "An edge machine needs the Rust binary alone, no Bun and no JVM." },
 
     // Retired concepts of the old tree.
+    hostContract: { _tag: "Retired", title: "The runtime's Host contract (com.minekube.runtime.Host and host.ts)", where: ["packages/sdk/runtime/src/host.ts"] },
     networkRecord: { _tag: "Retired", title: "Network as an API record", where: ["packages/platform/network/src/Registry.ts"] },
     defaultHost: { _tag: "Retired", title: "freeHosting and MINEKUBE_DEFAULT_HOST", where: ["infra/network.run.ts"] },
     infraFolder: { _tag: "Retired", title: "The infra/ folder", where: ["infra"] },
@@ -853,6 +879,8 @@ export const minekube = Architecture.make({
   },
 
   uses: {
+    core: ["bundle"],
+    platformJvm: ["runtimeCore", "jvmConnector"],
     node: ["key", "connection", "domain", "edge", "bundle", "rustCore", "blobs", "gossip"],
     jvmConnector: ["key", "connection", "rustCore", "blobs", "gossip"],
     runtimeCore: ["bundle"],
@@ -863,11 +891,10 @@ export const minekube = Architecture.make({
     velocityRuntime: ["runtimeCore", "jvmConnector", "typeGenerator"],
     fabricRuntime: ["runtimeCore", "typeGenerator"],
     hostAgent: ["key", "capability", "bundle", "node"],
-    core: ["runtimeCore"],
-    platformPaper: ["core", "paperRuntime", "platformTypes"],
-    platformMinestom: ["core", "minestomRuntime", "platformTypes"],
-    platformVelocity: ["core", "velocityRuntime", "platformTypes"],
-    platformClient: ["core", "fabricRuntime", "platformTypes"],
+    platformPaper: ["core", "platformJvm", "paperRuntime", "platformTypes"],
+    platformMinestom: ["core", "platformJvm", "minestomRuntime", "platformTypes"],
+    platformVelocity: ["core", "platformJvm", "velocityRuntime", "platformTypes"],
+    platformClient: ["core", "platformJvm", "fabricRuntime", "platformTypes"],
     platformTypes: ["typeGenerator"],
     rpcIroh: ["connection", "key"],
     capabilities: ["capability", "key"],
@@ -931,6 +958,7 @@ export const minekube = Architecture.make({
   },
 
   governs: {
+    jvmHostCode: ["platformJvm", "core", "runtimeCore"],
     nodeProtocol: ["node", "rpcIroh", "jvmConnector", "rustCore"],
     useEffect: ["everythingIsEffectCode", "core", "capabilities", "release", "rpcIroh", "subdomains", "iam", "hosting", "parties", "presence", "storage", "cli", "hostAgent", "lint"],
     useBun: ["cli", "hostAgent"],
@@ -971,6 +999,7 @@ export const minekube = Architecture.make({
 
   triggers: { durableState: { alchemyDomain: ["durableStore"] } },
   becomes: {
+    hostContract: ["runtimeCore", "platformJvm"],
     networkRecord: ["domain", "entry", "subdomains"],
     defaultHost: ["freeTier", "hosting"],
     infraFolder: ["minekubeDeployment", "alchemy"],
@@ -983,6 +1012,8 @@ export const minekube = Architecture.make({
   conflicts: [
   ],
   supports: {
+    effectWebLayers: ["jvmHostCode"],
+    preludeIsWebRuntime: ["jvmHostCode", "runtimeCore"],
     postcardPositional: ["nodeProtocol"],
     irpcModel: ["nodeProtocol"],
     connectorFfm: ["nodeProtocol", "jvmConnector"],
@@ -1012,6 +1043,7 @@ export const minekube = Architecture.make({
     alchemyConfigOnly: ["alchemy", "alchemyConfig"],
   },
   enabledBy: {
+    compatibilityDate: ["jvmHostCode", "runtimeCore"],
     effectIrpc: ["nodeProtocol", "blobs"],
     ociApi: ["blobsAndGossip", "storage", "bundle", "release"],
     serverPlayerBundles: ["playerBundlesWhere", "permissions", "transfer"],

@@ -37,6 +37,7 @@ packages/
   oxlint/                        Lint rules · @minekube/oxlint · lint (2)
   platform/
     client/                      Client platform · @minekube/platform-client · platformClient (2)
+    jvm/                         JVM platform · @minekube/platform-jvm · platformJvm (2)
     minestom/                    Minestom platform · @minekube/platform-minestom · platformMinestom (2)
     paper/                       Paper platform · @minekube/platform-paper · platformPaper (2)
     velocity/                    Velocity platform · @minekube/platform-velocity · platformVelocity (2)

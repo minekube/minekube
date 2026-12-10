@@ -6,8 +6,8 @@ A game server's own iroh endpoint and key, loaded into its JVM as a native libra
 - **Layer:** 1, runtimes. Runs on rust.
 - **Origin:** reworked from the old tree at `3283cc0a`: `packages/connect/connector`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Key (`key`) (a primitive), Connection (`connection`) (a primitive), Rust core (`rustCore`) (`crates/minekube`), iroh-blobs (`blobs`) (the package `iroh-blobs`), iroh-gossip (`gossip`) (the package `iroh-gossip`). Anything else is a change to the graph first.
-- **Used by:** Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`).
-- **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
+- **Used by:** JVM platform (`platformJvm`), Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`).
+- **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Status:** buildable now.
 
 ## Decisions

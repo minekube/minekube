@@ -6,7 +6,7 @@ Minestom's native API for games.
 - **Package:** `@minekube/platform-minestom` (`packages/platform/minestom`)
 - **Layer:** 2, libraries. Runs on graaljs.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/sdk/minestom`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Core (`core`) (`packages/minekube`), Minestom runtime (`minestomRuntime`) (`runtimes/minestom`), Platform types (`platformTypes`) (`packages/types/paper`, `packages/types/minestom`, `packages/types/velocity`, `packages/types/minecraft`). Anything else is a change to the graph first.
+- **May use only:** Core (`core`) (`packages/minekube`), JVM platform (`platformJvm`) (`packages/platform/jvm`), Minestom runtime (`minestomRuntime`) (`runtimes/minestom`), Platform types (`platformTypes`) (`packages/types/paper`, `packages/types/minestom`, `packages/types/velocity`, `packages/types/minecraft`). Anything else is a change to the graph first.
 - **Used by:** Hub (`hub`).
 - **Serves:** Minestom games (`minestomGames`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
 - **Status:** buildable now.
