@@ -6,16 +6,29 @@ The CLI: dev servers, hot reload, deploys; it calls services and nothing else.
 - **Package:** `@minekube/cli` (`packages/cli`)
 - **Layer:** 3, services and clients. Runs on bun.
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/cli`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** mk node (`node`) (`crates/node`), Alchemy config (`alchemy`) (`packages/alchemy`), Core (`core`) (`packages/minekube`), Releases (`release`) (`packages/minekube/src/Release.ts`), IAM (`iam`) (`services/iam`), Hosting (`hosting`) (`services/hosting`), Subdomains (`subdomains`) (`services/subdomains`). Anything else is a change to the graph first.
+- **May use only:** mk node (`node`) (`crates/node`), Alchemy config (`alchemy`) (`packages/alchemy`), Core (`core`) (`packages/minekube`), Releases (`release`) (`packages/minekube/src/Release.ts`), IAM (`iam`) (`services/iam`), Hosting (`hosting`) (`services/hosting`), Subdomains (`subdomains`) (`services/subdomains`), Host agent (`hostAgent`) (`packages/host`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`).
 - **Status:** buildable now.
 
 ## Decisions
 
+- How does a host get the program an instance runs, server or client? (`instancePrograms`): A description per platform as data (paper, minestom, velocity, gate, client): its source, which of its files may be shared, its start; the versions a runtime supports come from its release manifest; a request is resolved once to version, build and hash and kept so in the desired state; one base image per kind, the program mounted in; a client signs in offline, or with the player's own account only on the player's own host
 - How is our TypeScript written? (`useEffect`): With Effect everywhere: no async/await, no try/catch, no assertions; Schema, Layer, Scope.
 - Which JavaScript runtime and package manager for tools? (`useBun`): Bun.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks. Files as Effect names its own: modules PascalCase in src, implementation camelCase in src/internal closed by exports, folders lowercase; a module's tests in test/, an Effect UI component's beside it by kind (.story, .scene, .play, .cases); each feature's acceptance in acceptance/<feature>.test.ts; nothing in the tree that no block places, and Layout checks all of it.
+
+## Findings
+
+- Paper's jar is Paperclip: a bsdiff patch against Mojang's server, built into the server on first run and cached, so the jar holds no Mojang code and its cache does. (https://github.com/PaperMC/Paperclip, 2026-12-10)
+- The old tree gets programs in five places, each its own way: Paper, Minestom and the client in the CLI, Prism accounts beside them, images on Kubernetes resolved to a digest. (read in the old tree, apps/cli and packages/hosts/kubernetes/src/Images.ts, 2026-12-10)
+
+## Possibilities
+
+- Players by code: Hosted clients play as bots or AI players, driven by client bundles.
+- Cameras: Hosted clients film a world for the live view and recordings.
+- Clients through their node: A hosted client reaches a domain over iroh through its host's node, without a public address.
+- Plugins by hash: A release names Java plugins from Hangar or Modrinth by hash, fetched and cached as a platform is. Waits for: Operators asking for it.
 
 ## Layout
 

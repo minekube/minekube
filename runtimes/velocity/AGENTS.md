@@ -7,7 +7,7 @@ The runtime as a Velocity plugin, for proxy bundles.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `apps/runtimes/velocity`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`), JVM connector (`jvmConnector`) (`crates/jvm`), Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
 - **Used by:** Velocity platform (`platformVelocity`).
-- **Serves:** Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
+- **Serves:** Route players (`routePlayers`), Stay connected (`stayConnected`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Status:** buildable now.
 
 ## Decisions

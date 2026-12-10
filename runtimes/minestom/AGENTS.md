@@ -7,7 +7,7 @@ The runtime on Minestom.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `apps/runtimes/minestom`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`), JVM connector (`jvmConnector`) (`crates/jvm`), Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
 - **Used by:** Minestom platform (`platformMinestom`).
-- **Serves:** Minestom games (`minestomGames`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
+- **Serves:** Minestom games (`minestomGames`), Many matches in one server (`manyMatches`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
 - **Status:** buildable now.
 
 ## Decisions

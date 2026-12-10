@@ -74,13 +74,22 @@ const readTree = Effect.gen(function* () {
   const accepted = yield* ids(Array.map(Array.filter(features, ({ id }) => specified.has(id)), ({ id }) =>
     when(id, Effect.map(read(acceptance(id)), (text) => !String.includes(".fails(")(text)))
   ));
+  // Docs pages live in the website's folders; each says in its front matter which features it covers.
+  const pages = yield* Effect.forEach(minekube.nodes.website.at ?? [], (folder) =>
+    fs.readDirectory(at(folder), { recursive: true }).pipe(
+      Effect.map(Array.filter((file) => /\.mdx?$/u.test(file))),
+      Effect.map(Array.map((file) => `${folder}/${file}`)),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    ), { concurrency: 4 });
+  const texts = yield* Effect.forEach(Array.flatten(pages), read, { concurrency: 8 });
+  const documented = new Set(Array.flatMap(texts, Work.covers));
   const waiting = new Set(Array.flatMap(minekube.entries, ({ id, node }) =>
     node._tag === "Finding" && node.evidence._tag === "Tested" && String.startsWith(`${Layout.evidence}/`)(node.evidence.file) ? [id] : []
   ));
   const lingering = yield* ids(Array.flatMap(minekube.entries, ({ id, node }) =>
     node._tag === "Retired" ? [when(id, Effect.map(Effect.forEach(node.where, exists, { concurrency: 4 }), Array.some((yes) => yes)))] : []
   ));
-  return { built, specified, accepted, lingering, waiting } satisfies Work.Tree;
+  return { built, specified, accepted, documented, lingering, waiting } satisfies Work.Tree;
 });
 
 const program = Effect.gen(function* () {
@@ -95,7 +104,8 @@ const program = Effect.gen(function* () {
     const tree = yield* readTree;
     const steps = Work.next(minekube, tree, target);
     const blocks = Array.filter(minekube.entries, ({ node }) => node._tag === "Block").length;
-    yield* Console.log(`Built: ${tree.built.size} of ${blocks} blocks; accepted: ${tree.accepted.size} of ${Record.size(Record.filter(minekube.nodes, (node) => node._tag === "Feature"))} features`);
+    const features = Record.size(Record.filter(minekube.nodes, (node) => node._tag === "Feature"));
+    yield* Console.log(`Built: ${tree.built.size} of ${blocks} blocks; accepted: ${tree.accepted.size} of ${features} features; documented: ${Array.filter(Array.fromIterable(tree.accepted), (id) => tree.documented.has(id)).length}`);
     yield* Console.log(Option.match(target, { onNone: () => `\nNext (${steps.length}):`, onSome: (id) => `\nNext for ${id} (${steps.length}):` }));
     for (const { kind, id, title, unblocks } of steps) {
       const old = Array.findFirst(minekube.entries, (entry) => entry.id === id).pipe(

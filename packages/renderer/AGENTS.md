@@ -22,6 +22,10 @@ Minecraft in the browser from Mojang's own assets.
 - Paper.event's toMessage runs synchronously in Paper's dispatch with the current model, and cancel: true cancels the event in the same tick. (read in old tree, the Paper SDK's event subscription, 2026-12-09)
 - All modules of effect/ui are unstable in Effect 4.2; UiRpc and UiHttpApi came in 4.2.1 as experimental. (read in effect 4.2.1, ui/, 2026-12-09)
 
+## Possibilities
+
+- Cameras: Hosted clients film a world for the live view and recordings.
+
 ## Layout
 
 - Modules are PascalCase files in `src/`, one concept each (`Capability.ts`), imported as namespaces; implementation goes in `src/internal/` in camelCase, closed to importers by `"./internal/*": null` in `exports`.

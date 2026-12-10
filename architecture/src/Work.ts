@@ -1,10 +1,10 @@
 /**
  * What is left to do, from the graph and the state of the tree alone: nothing is ticked off by hand. A block is built
  * when its folder holds code, a feature is accepted when its acceptance (`acceptance/<id>.test.ts`) no longer
- * `.fails`, a learning test has moved once the block that relies on it is built, and a retired concept is gone when its
- * paths are. The front of the work is what can start now, acceptances first, then by how much a step unblocks.
+ * `.fails`, it is documented when a docs page names it in its front matter (`covers: [id, …]`), a learning test has
+ * moved once the block that relies on it is built, and a retired concept is gone when its paths are. The front of the work is what can start now, acceptances first, then by how much a step unblocks.
  */
-import { Array, Graph, Option, Order } from "effect";
+import { Array, Graph, Option, Order, String } from "effect";
 import { dual } from "effect/Function";
 import { type Architecture, closure } from "./Architecture.ts";
 
@@ -16,6 +16,8 @@ export interface Tree {
   readonly specified: ReadonlySet<string>;
   /** Features whose acceptance passes: it exists and no longer `.fails`. */
   readonly accepted: ReadonlySet<string>;
+  /** Ids a docs page names in its front matter's `covers`. */
+  readonly documented: ReadonlySet<string>;
   /** Retired concepts with a path still in the tree. */
   readonly lingering: ReadonlySet<string>;
   /** Findings whose learning test still waits in `architecture/evidence`. */
@@ -25,15 +27,25 @@ export interface Tree {
 /**
  * One step at the front: write a feature's acceptance first (`.fails` until it works), build a block whose blocks are
  * built, make an acceptance pass once the feature's blocks are built, move a learning test beside the built block that
- * relies on it, or delete what a retired concept left.
+ * relies on it, document an accepted feature, or delete what a retired concept left.
  */
 export interface Step {
-  readonly kind: "accept" | "build" | "pass" | "move" | "delete";
+  readonly kind: "accept" | "build" | "pass" | "document" | "move" | "delete";
   readonly id: string;
   readonly title: string;
   /** How many blocks and features not yet done need it, directly or through others. */
   readonly unblocks: number;
 }
+
+/**
+ * The ids a docs page covers, from its front matter's `covers: [a, b]`: a page says which features (or other nodes) it
+ * explains, so a feature is done only once it is documented.
+ */
+export const covers = (page: string): ReadonlyArray<string> => {
+  const frontMatter = /^---\n([\s\S]*?)\n---/u.exec(page)?.[1] ?? "";
+  const list = /^covers:\s*\[([^\]]*)\]/mu.exec(frontMatter)?.[1] ?? "";
+  return Array.filter(Array.map(String.split(list, ","), String.trim), String.isNonEmpty);
+};
 
 /** Acceptances first, outside in; then by how much a step unblocks. */
 const byUnblocks = Order.combine(
@@ -83,6 +95,9 @@ export const next: {
   const supported = (id: string) => Array.filter(architecture.edges, (edge) => edge.from === id && edge.relation._tag === "Supports" && tree.built.has(edge.to));
   const chores = Array.flatMap(architecture.entries, ({ id, node }): ReadonlyArray<Step> => {
     if (node._tag === "Retired" && tree.lingering.has(id)) return [{ kind: "delete", id, title: node.title, unblocks: 0 }];
+    if (node._tag === "Feature" && tree.accepted.has(id) && !tree.documented.has(id) && Array.some(scope, (entry) => entry.id === id)) {
+      return [{ kind: "document", id, title: node.title, unblocks: 0 }];
+    }
     if (node._tag === "Finding" && tree.waiting.has(id) && supported(id).length > 0) {
       return [{ kind: "move", id, title: `${node.claim} → test/ of ${Array.join(Array.map(supported(id), (edge) => edge.to), ", ")}`, unblocks: 0 }];
     }

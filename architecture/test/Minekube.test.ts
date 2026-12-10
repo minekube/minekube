@@ -9,6 +9,7 @@ import { minekube, OldTree } from "../src/Minekube.ts";
 import * as Model from "../src/Model.ts";
 import { principleLaws } from "../src/Principles.ts";
 import * as Report from "../src/Report.ts";
+import * as Work from "../src/Work.ts";
 
 // The tests read the tree and run git, through Bun's FileSystem and ChildProcessSpawner.
 layer(BunServices.layer)((it) => {
@@ -99,6 +100,19 @@ layer(BunServices.layer)((it) => {
       const open = yield* Effect.filter(packages, (dir) =>
         fs.readFileString(`${root}${dir}/package.json`).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Manifest)), Effect.as(false), Effect.orElseSucceed(() => true)), { concurrency: 8 });
       expect(open).toEqual([]);
+    }));
+
+  it.effect("a docs page covers only what the graph names", () =>
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fs = yield* FileSystem.FileSystem;
+      const root = new URL("../..", import.meta.url).pathname;
+      const files = yield* spawner.lines(ChildProcess.make("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: root }));
+      const folders = minekube.nodes.website.at ?? [];
+      const pages = Array.filter(files, (file) => /\.mdx?$/u.test(file) && Array.some(folders, (folder) => String.startsWith(`${folder}/`)(file)));
+      const texts = yield* Effect.forEach(pages, (page) => fs.readFileString(`${root}${page}`), { concurrency: 8 });
+      const covered = Array.flatMap(texts, Work.covers);
+      expect(Array.filter(covered, (id) => !minekube.index.has(id))).toEqual([]);
     }));
 
   it.effect("AGENTS.md shows the tree the graph lays out", () =>

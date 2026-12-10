@@ -8,7 +8,7 @@ Paper's native API for games, with Effect.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/sdk/paper`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Core (`core`) (`packages/minekube`), JVM platform (`platformJvm`) (`packages/platform/jvm`), Paper runtime (`paperRuntime`) (`runtimes/paper`), Platform types (`platformTypes`) (`packages/types/paper`, `packages/types/minestom`, `packages/types/velocity`, `packages/types/minecraft`). Anything else is a change to the graph first.
 - **Used by:** Examples (`examples`).
-- **Serves:** Paper games (`paperGames`), Docs and examples (`docs`).
+- **Serves:** Paper games (`paperGames`), Many matches in one server (`manyMatches`), Docs and examples (`docs`).
 - **Status:** buildable now.
 
 ## Decisions

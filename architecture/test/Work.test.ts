@@ -31,6 +31,7 @@ const tree = (parts: Partial<Record<keyof Work.Tree, ReadonlyArray<string>>>): W
   built: new Set(parts.built ?? []),
   specified: new Set(parts.specified ?? []),
   accepted: new Set(parts.accepted ?? []),
+  documented: new Set(parts.documented ?? []),
   lingering: new Set(parts.lingering ?? []),
   waiting: new Set(parts.waiting ?? []),
 });
@@ -48,7 +49,15 @@ it.effect("a block is next once the blocks it needs are built, and a feature's a
   Effect.sync(() => {
     expect(front(tree({ built: ["runtime"], specified: ["play"] }))).toEqual(["build service 1"]);
     expect(front(tree({ built: ["runtime", "service"], specified: ["play"] }))).toEqual(["pass play 0"]);
-    expect(front(tree({ built: ["runtime", "service"], specified: ["play"], accepted: ["play"] }))).toEqual([]);
+    expect(front(tree({ built: ["runtime", "service"], specified: ["play"], accepted: ["play"] }))).toEqual(["document play 0"]);
+    expect(front(tree({ built: ["runtime", "service"], specified: ["play"], accepted: ["play"], documented: ["play"] }))).toEqual([]);
+  }));
+
+it.effect("a docs page covers the ids its front matter names, and nothing from its body", () =>
+  Effect.sync(() => {
+    expect(Work.covers("---\ntitle: Play\ncovers: [play, other]\n---\n\ncovers: [body]\n")).toEqual(["play", "other"]);
+    expect(Work.covers("---\ntitle: Play\n---\n")).toEqual([]);
+    expect(Work.covers("covers: [play]\n")).toEqual([]);
   }));
 
 it.effect("a learning test waiting in evidence moves once a block it supports is built", () =>
@@ -59,5 +68,5 @@ it.effect("a learning test waiting in evidence moves once a block it supports is
 
 it.effect("a retired concept whose paths remain is to delete", () =>
   Effect.sync(() => {
-    expect(front(tree({ built: ["runtime", "service"], specified: ["play"], accepted: ["play"], lingering: ["old"] }))).toEqual(["delete old 0"]);
+    expect(front(tree({ built: ["runtime", "service"], specified: ["play"], accepted: ["play"], documented: ["play"], lingering: ["old"] }))).toEqual(["delete old 0"]);
   }));

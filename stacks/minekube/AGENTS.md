@@ -24,7 +24,7 @@ Minekube's own instance (api.minekube.com, play.g.minekube.net, the hub), declar
 
 ## Modules
 
-- `entry`: Entry (`entry`). Our domains' entry program, which a domain needs only to route or to hold players: a Velocity proxy bundle the edge connects first, holding the capability to serve the domain (without one, the edge goes to a game server that holds it). It picks the server, moves players when one fails or drains, and sends them back where they came from; anyone writes their own.
+- `entry`: Entry (`entry`). Our domains' entry program, which a domain needs only to route or to hold players: a Velocity proxy bundle the edge connects first, holding the capability to serve the domain (without one, the edge goes to a game server that holds it). It picks the server, moves players when one fails or drains, and sends them back where they came from. Anyone writes their own, in one of three ways: a router beside the node that only answers where a connection goes, any server that takes the player and moves them by transfer, or a proxy that holds them across switches.
 - `hub`: Hub (`hub`). Minekube's lobby: a game on the same SDKs, part of our stack.
 - `website`: minekube.com (`website`). The website and docs.
 

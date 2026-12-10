@@ -7,7 +7,7 @@ A game server's own iroh endpoint and key, loaded into its JVM as a native libra
 - **Origin:** reworked from the old tree at `3283cc0a`: `packages/connect/connector`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Key (`key`) (a primitive), Connection (`connection`) (a primitive), Rust core (`rustCore`) (`crates/minekube`), iroh-blobs (`blobs`) (the package `iroh-blobs`), iroh-gossip (`gossip`) (the package `iroh-gossip`). Anything else is a change to the graph first.
 - **Used by:** JVM platform (`platformJvm`), Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`).
-- **Serves:** Join by domain (`joinByDomain`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
+- **Serves:** Join by domain (`joinByDomain`), Paper games (`paperGames`), Minestom games (`minestomGames`), Route players (`routePlayers`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Many matches in one server (`manyMatches`), Servers one already has (`existingServers`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Status:** buildable now.
 
 ## Decisions
@@ -32,7 +32,7 @@ A game server's own iroh endpoint and key, loaded into its JVM as a native libra
 
 ## Modules
 
-- `rollout.rs`: Rollout (`rollout`). One way code reaches a server: follow the domain's signed releases on gossip, fetch the bundle by blobs, check its permissions, try it on one server for ten minutes without errors before all, roll back on errors and keep that release blocked until the next. Saving in dev, a deploy from CI and a service's update differ only in whose capability signed the release.
+- `rollout.rs`: Rollout (`rollout`). One way code reaches a server: follow the domain's signed releases on gossip, fetch the bundle by blobs, check its permissions, try it on one server for ten minutes without errors before all, roll back on errors and keep that release blocked until the next. It acts by what changed: a main or an asset is swapped live and a bundle added or removed live; a bootstrap or a setup restarts the instance, its players moved by transfer and brought back. It refuses a bundle built for another platform or version than the instance runs. Saving in dev, a deploy from CI and a service's update differ only in whose capability signed the release.
 
 ## Layout
 
