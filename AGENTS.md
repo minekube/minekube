@@ -52,6 +52,7 @@ packages/
     src/
       Capability.ts              Capabilities · capabilities (2)
       HttpSignature.ts           HTTP identity · httpIdentity (2)
+      Mojang.ts                  Mojang adapter · mojangAdapter (2)
       Presence.ts                Presence · presence (2)
       Release.ts                 Releases · release (2)
       Transfer.ts                Transfer · transfer (2)
@@ -85,13 +86,7 @@ runtimes/
   typegen/                       Type generator · typeGenerator (1)
   velocity/                      Velocity runtime · velocityRuntime (1)
 services/
-  hosting/                       Hosting · @minekube/hosting · hosting (3)
-    src/
-      FreeTier.ts                FreeTier policy · freeTier (3)
   iam/                           IAM · @minekube/iam · iam (3)
-    src/
-      Mojang.ts                  Mojang adapter · mojangAdapter (3)
-      Oidc.ts                    OIDC adapter · oidcAdapter (3)
   parties/                       Parties · @minekube/parties · parties (3)
   storage/                       Storage · @minekube/storage · storage (3)
   subdomains/                    Subdomains · @minekube/subdomains · subdomains (3)

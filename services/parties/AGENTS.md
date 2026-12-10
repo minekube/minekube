@@ -8,19 +8,22 @@ A party per key: an aggregate whose members are a view, and whose size limit is 
 - **Origin:** written new; nothing comes back from the old tree.
 - **May use only:** Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), HTTP identity (`httpIdentity`) (`packages/minekube/src/HttpSignature.ts`), Transfer (`transfer`) (`packages/minekube/src/Transfer.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
 - **Used by:** Hub (`hub`), Minekube's stack (`minekubeDeployment`).
-- **Serves:** Login by joining (`login`), Parties across networks (`partiesFeature`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
+- **Serves:** Parties across networks (`partiesFeature`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
 - **Status:** buildable now.
 
 ## Decisions
 
-- How is our TypeScript written? (`useEffect`): With Effect everywhere: no async/await, no try/catch, no assertions; Schema, Layer, Scope.
-- How is a service's durable state written: IAM, parties, subdomains, hosting? (`durableState`): @alchemy.run/domain: commands decided by aggregates into events, views, policies, stories and Verify.
+- How is our TypeScript written? (`useEffect`): With Effect everywhere: no async/await, no try/catch, no assertions; Schema, Layer, Scope. Code reaches a platform through Effect's modules (BunHttpServer, HttpClient, Socket, FileSystem), never the Bun global or Effect.promise, which lint refuses; Effect.tryPromise with a typed error stays
+- How is a service's durable state written: IAM, parties, subdomains? (`durableState`): @alchemy.run/domain: commands decided by aggregates into events, views, policies, stories and Verify.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks. Files as Effect names its own: modules PascalCase in src, implementation camelCase in src/internal closed by exports, folders lowercase; a module's tests in test/, an Effect UI component's beside it by kind (.story, .scene, .play, .cases); each feature's acceptance in acceptance/<feature>.test.ts; nothing in the tree that no block places, and Layout checks all of it.
 - How do services talk, to each other and to the world? (`rpcInsideHttpOutside`): A service is an HTTPS URL that works from anywhere, its contract an RpcGroup on Effect's HTTP or WebSocket protocol: a domain on a node resolves to an edge that forwards TLS by SNI to the service's node, which terminates it with an ACME certificate; a domain on Workers is Cloudflare's; a caller with a node reaches it through the node's HTTPS_PROXY, whose CONNECT tunnel takes iroh (n0's iroh-http-proxy/1) where the domain has a key; TLS always ends at the service; who calls is an RFC 9421 signature the caller makes through its Signer, the same on every path, and what they may is the capability in Authorization, bound to that signer; a service has the same code on Bun and on Workers.
 - Who decides where a player may go: the player, or the domain they are in? (`playerFreedom`): Players free, door and game data with the domain: a player asks, the server they are on carries it out (our SDKs and hub do by default, a domain's own code may refuse), the destination's door decides who comes in, the transfer cookie names the way back; social data (friends, parties, who may see them) is the player's, on their key, in services they choose, shown to a domain by their capability; game data is the domain's.
 
 ## Findings
 
+- Stories of @alchemy.run/domain are strict: every event a command emits must be asserted with then. (read in @alchemy.run/domain, a first story that failed on an unasserted event, 2026-12-09)
+- Bun's fetch honours HTTPS_PROXY by itself. (https://bun.sh/docs/runtime/networking/fetch, 2026-12-10)
+- The JDK's HttpClient speaks CONNECT proxies through its ProxySelector. (https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.Builder.html, 2026-12-10)
 - n0's iroh-proxy-utils (0.3.0, work in progress) carries one HTTP/1.1 connection per iroh stream under ALPN iroh-http-proxy/1, as a CONNECT tunnel or an absolute-form request; n0 publishes nothing for HTTP/3 over iroh, the community's iroh-h3 (0.4.0) does. (https://github.com/n0-computer/iroh-proxy-utils, 2026-12-10)
 - Bun's fetch over a Unix socket keeps the URL's host as Host, so a server on the socket can route by it. (tested, `architecture/evidence/BunUnixSocket.test.ts` "fetch over a Unix socket keeps the URL's host as Host", 2026-12-10)
 - Bun's WebSocket over ws+unix sends Host: localhost, so a domain has to travel another way. (tested, `architecture/evidence/BunUnixSocket.test.ts` "WebSocket over ws+unix sends Host: localhost", 2026-12-10)
@@ -29,12 +32,12 @@ A party per key: an aggregate whose members are a view, and whose size limit is 
 - A hibernating Durable Object delivers socket messages to webSocketMessage handlers, not listeners, and needs acceptWebSocket, serializeAttachment and an auto response for pings; Effect's RPC client pings every 5 seconds. (https://developers.cloudflare.com/durable-objects/best-practices/websockets/, 2026-12-09)
 - @alchemy.run/domain's Verify explores within bounds (depth 2, lists of two, 200 walks of 12 commands): it missed a bug at size 8 and found it at size 2. (read in @alchemy.run/domain 2.0.0-beta.88, 2026-12-09)
 
-## Possibilities
+## Possible with it (how each is built: `architecture/POSSIBILITIES.md`)
 
-- HTTP/3 over iroh: Calls between nodes multiplex on one connection with compressed headers, through iroh-h3 or an n0 equivalent. Waits for: iroh-h3 maturing, or n0 offering it.
-- Browsers reach services by WebTransport: A browser opens bidirectional streams to a service on a node, as web-transport-iroh allows. Waits for: A WebTransport socket in Effect.
-- Services on Cloudflare Workers: An operator deploys a service (friends, storage on R2, parties) on Workers that other domains call over HTTPS with signed requests.
-- Services that sleep for free: A hibernatable RPC server protocol for Durable Objects lets idle services sleep. Waits for: Costs that show a need, and Effect's ping and pong as fixed bytes.
+- HTTP/3 over iroh (`http3OverIroh`)
+- Browsers reach services by WebTransport (`webTransportBrowsers`)
+- Services on Cloudflare Workers (`servicesOnWorkers`)
+- Services that sleep for free (`hibernatingServices`)
 
 ## Layout
 

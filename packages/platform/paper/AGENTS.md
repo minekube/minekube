@@ -9,11 +9,11 @@ Paper's native API for games, with Effect.
 - **May use only:** Core (`core`) (`packages/minekube`), JVM platform (`platformJvm`) (`packages/platform/jvm`), Paper runtime (`paperRuntime`) (`runtimes/paper`), Platform types (`platformTypes`) (`packages/types/paper`, `packages/types/minestom`, `packages/types/velocity`, `packages/types/minecraft`). Anything else is a change to the graph first.
 - **Used by:** Examples (`examples`).
 - **Serves:** Paper games (`paperGames`), Many matches in one server (`manyMatches`), Docs and examples (`docs`).
-- **Status:** waits on What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** buildable now.
 
 ## Decisions
 
-- What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`): open
+- How does a server get its configuration (server.properties, Paper's and plugins' files, its routes), and from whom? (`serverConfig`): The operator's setup program writes the server's own files through Schemas the type generator makes from the platform, with the host's values as a service: port, paths, and its routes (name, protocol, local target) with the address each was given, written where a plugin expects it (Simple Voice Chat's voice_host, Geyser's address); a plugin's file the generator knows no Schema for is written as it is, and a server one already has, with no setup program, is configured through its files in a panel
 - How do games reach their platform? (`nativeApi`): Directly, through types generated from the platform's jars; one SDK per platform.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks. Files as Effect names its own: modules PascalCase in src, implementation camelCase in src/internal closed by exports, folders lowercase; a module's tests in test/, an Effect UI component's beside it by kind (.story, .scene, .play, .cases); each feature's acceptance in acceptance/<feature>.test.ts; nothing in the tree that no block places, and Layout checks all of it.
 
@@ -22,9 +22,33 @@ Paper's native API for games, with Effect.
 - Hytale's dedicated server runs on Java 25, loads Java plugins from its plugins folder and speaks QUIC over UDP. (https://support.hytale.com/hc/en-us/articles/45326769420827, 2026-12-10)
 - Paper.event's toMessage runs synchronously in Paper's dispatch with the current model, and cancel: true cancels the event in the same tick. (read in old tree, the Paper SDK's event subscription, 2026-12-09)
 
-## Possibilities
+## Possible with it (how each is built: `architecture/POSSIBILITIES.md`)
 
-- Games beyond Minecraft: Another game uses the same layers: keys, domains, capabilities, releases, hosts and telemetry know no game; a JVM game server such as Hytale's gets a runtime, a platform package and generated types as Paper does, its edge reads QUIC's SNI over UDP as it reads TLS's, and a server outside the JVM gets a runtime of its own. Waits for: A first game beside Minecraft, and a check that its client sends a name the edge can route by.
+- Games beyond Minecraft (`otherGames`)
+- Teams with roles (`teamsWithRoles`)
+- Worlds with a history (`timeTravelWorlds`)
+- Voice that sounds like the world (`acousticVoice`)
+- An AI game master (`directorAi`)
+- Villagers that remember (`villagersWithMemory`)
+- The real sky (`realWeather`)
+- Redstone that switches real things (`redstoneHardware`)
+- The audience plays the boss (`audienceBoss`)
+- Anti-cheat that understands intent (`intentAntiCheat`)
+- Moderation with an AI helper (`aiModeration`)
+- An economy with a central bank (`centralBank`)
+- Worlds that last for years (`persistentCivilizations`)
+- Worlds of live data (`liveDataWorlds`)
+- A company as a world (`companyWorld`)
+- Outages as part of the story (`chaosAsStory`)
+- Merge worlds played apart (`mergeWorlds`)
+- Branches and reviews for builds (`gitForBuilds`)
+- A general on a phone (`commanderMode`)
+- A sky shared with a flight simulator (`flightSimSky`)
+- The body as a controller (`bodyAsController`)
+- Scan a house into blocks (`scanToBlocks`)
+- Pen-pal worlds (`penPalWorlds`)
+- A mystery across servers (`planetArg`)
+- One rule on several platforms (`portableRules`)
 
 ## Layout
 

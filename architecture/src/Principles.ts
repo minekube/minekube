@@ -26,17 +26,6 @@ const primitivesNotPolicy: Law = {
     ),
 };
 
-const localLikeRemote: Law = {
-  name: "localLikeRemote",
-  says: "A service that runs on Workers also runs locally, on Bun.",
-  violations: (architecture) =>
-    Array.flatMap(architecture.entries, ({ id, node }) =>
-      node._tag === "Block" && node.layer === 3 && Array.contains(node.runs, "workers") && !Array.contains(node.runs, "bun")
-        ? [{ law: "localLikeRemote", subject: id, detail: "runs on Workers only" }]
-        : []
-    ),
-};
-
 const oneCapabilityThreeSurfaces: Law = {
   name: "oneCapabilityThreeSurfaces",
   says: "An operator feature reaches a contract (a service or a host), the CLI and the config surface.",
@@ -66,15 +55,19 @@ const openSelfHostable: Law = {
     }),
 };
 
-const workersStayPossible: Law = {
-  name: "workersStayPossible",
-  says: "A service package (a block at services/<name>) runs on Workers and on Bun.",
+/** Local works like remote, and Workers stay possible: two places the place-is-deployment principle names. */
+const placeIsDeployment: Law = {
+  name: "placeIsDeployment",
+  says: "A service that runs on Workers also runs locally, on Bun; and a service package (a block at services/<name>) runs on both.",
   violations: (architecture) =>
-    Array.flatMap(architecture.entries, ({ id, node }) =>
-      node._tag === "Block" && Array.some(node.at ?? [], (path) => /^services\/[^/]+$/.test(path)) && !(Array.contains(node.runs, "workers") && Array.contains(node.runs, "bun"))
-        ? [{ law: "workersStayPossible", subject: id, detail: `runs on ${Array.join(node.runs, ", ")}` }]
-        : []
-    ),
+    Array.flatMap(architecture.entries, ({ id, node }) => {
+      if (node._tag !== "Block") return [];
+      const onWorkers = Array.contains(node.runs, "workers");
+      const onBun = Array.contains(node.runs, "bun");
+      if (node.layer === 3 && onWorkers && !onBun) return [{ law: "placeIsDeployment", subject: id, detail: "runs on Workers only" }];
+      const service = Array.some(node.at ?? [], (path) => /^services\/[^/]+$/.test(path));
+      return service && !(onWorkers && onBun) ? [{ law: "placeIsDeployment", subject: id, detail: `runs on ${Array.join(node.runs, ", ")}` }] : [];
+    }),
 };
 
 const networksAreDomains: Law = {
@@ -92,10 +85,11 @@ const networksAreDomains: Law = {
 export const principleLaws: PrincipleLaws<typeof minekube.nodes> = {
   commonsNotGatekeeper: "review",
   primitivesNotPolicy,
+  placeIsDeployment,
+  formatsGrowOnly: "review",
   nativePlatformApi: "review",
   everythingIsEffectCode: "review",
   oneCapabilityThreeSurfaces,
-  localLikeRemote,
   shortestFeedbackLoop: "review",
   sameBaseAsEveryone: "review",
   noFeatureCodeOnJvm,
@@ -105,7 +99,6 @@ export const principleLaws: PrincipleLaws<typeof minekube.nodes> = {
   deleteSuperseded: "review",
   standardsFirst: "review",
   rustWhereFast: "review",
-  workersStayPossible,
   fewerConcepts: "review",
   establishedNames: "review",
   updatesWithoutHands: "review",

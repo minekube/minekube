@@ -170,7 +170,7 @@ Save the file, and the running server swaps the code. Nobody reconnects.
 
 Each layer builds only on those below it. Everything above the primitives is optional, and everything at the top is anyone's.
 
-<p align="center"><img src=".github/assets/layers.svg" width="860" alt="Five layers. 4 Deployments: your stack, Minekube's stack with its dashboard, examples. 3 Services: iam, hosting, subdomains, storage, parties, the mk CLI and MCP tools. 2 SDKs: the minekube core, one package per platform, generated types, Alchemy resources. 1 Data path and runtimes: mk node in Rust, the GraalJS runtimes, the host agent, rollout. 0 Primitives: key, connection, domain, capability, edge, bundle."></p>
+<p align="center"><img src=".github/assets/layers.svg" width="860" alt="Five layers. 4 Deployments: your stack, Minekube's stack with its dashboard, examples. 3 Services: iam (outside logins and members), subdomains, storage, parties, the mk CLI and MCP tools. 2 SDKs: the minekube core, one package per platform, generated types, Alchemy resources. 1 Data path and runtimes: mk node in Rust, the GraalJS runtimes, the host agent, rollout. 0 Primitives: key, connection, domain, capability, edge, bundle."></p>
 
 Only the edge's handshake reader, the runtimes and the platform packages know Minecraft, and Minecraft is where we start, not a limit. Another game is another reader, runtime and platform package on the same layers. Everything also shows up in OpenTelemetry, in your own collector: one trace per player session, every round linked to its players, and bytes counted per domain.
 
@@ -196,9 +196,9 @@ bun run architecture -- --next launch   # what the first release still needs, in
 | `acceptance/` | One test per feature, at the user's boundary |
 | [`crates/`](crates) | Rust: `node`, the JVM connector, and `minekube` (wire, resolution and capabilities, also as WASM) |
 | [`runtimes/`](runtimes) | The runtime core, its Paper, Minestom, Velocity and Fabric forms, and the type generator |
-| [`packages/`](packages) | The SDKs: `minekube`, `platform/*`, `types/*`, `host`, `alchemy`, `cli`, `dashboard`, `renderer`, lint rules |
-| [`services/`](services) | Hosting, iam, subdomains, storage, parties |
-| [`stacks/minekube/`](stacks/minekube) | Minekube's own deployment: entry, hub, website |
+| [`packages/`](packages) | The SDKs: `minekube`, `platform/*`, `types/*`, `host`, `alchemy`, `cli`, `mcp`, `renderer`, lint rules |
+| [`services/`](services) | iam, subdomains, storage, parties |
+| [`stacks/minekube/`](stacks/minekube) | Minekube's own deployment: entry, hub, dashboard, website |
 | [`examples/`](examples) | Games and services to copy |
 
 People and agents start at [`AGENTS.md`](AGENTS.md). Every folder carries a brief generated from the graph.

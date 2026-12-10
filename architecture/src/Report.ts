@@ -26,6 +26,20 @@ export const blockers: {
   return Array.sort(Array.dedupe(Array.filter(Array.map(governing, (edge) => edge.from), (decision) => unsettled(architecture, decision))), Order.String);
 });
 
+/**
+ * The unsettled decisions what opens a possibility waits on, through everything that needs; a decision that opens it
+ * opens it through what it shapes, so that counts too.
+ */
+export const possibilityBlockers: {
+  (id: string): (architecture: Architecture) => ReadonlyArray<string>;
+  (architecture: Architecture, id: string): ReadonlyArray<string>;
+} = dual(2, (architecture: Architecture, id: string): ReadonlyArray<string> => {
+  const targets = (from: string, tag: Model.Relation["_tag"]) =>
+    Array.map(Array.filter(architecture.edges, (edge) => edge.from === from && edge.relation._tag === tag), (edge) => edge.to);
+  const enablers = Array.flatMap(targets(id, "EnabledBy"), (enabler) => [enabler, ...targets(enabler, "Governs")]);
+  return Array.sort(Array.dedupe(Array.flatMap(enablers, (enabler) => blockers(architecture, enabler))), Order.String);
+});
+
 /** A node, and the unsettled decisions it waits on. */
 export const Waiting = Schema.Struct({ id: Schema.String, on: Schema.Array(Schema.String) });
 export type Waiting = typeof Waiting.Type;
@@ -36,6 +50,8 @@ export const Summary = Schema.Struct({
   waiting: Schema.Array(Waiting),
   features: Schema.Array(Schema.Struct({ ...Waiting.fields, ready: Schema.Boolean })),
   decisions: Schema.Array(Schema.Struct({ id: Schema.String, status: Model.Status, unblocks: Schema.Int })),
+  /** Possibilities that what opens them still waits on a decision for; the others are possible on what is decided. */
+  possibilities: Schema.Array(Waiting),
 });
 export type Summary = typeof Summary.Type;
 
@@ -59,7 +75,12 @@ export const summary = (architecture: Architecture): Summary => {
     const unblocks = Array.filter([...waiting, ...features], (item) => Array.contains(item.on, id)).length;
     return [{ id, status: Model.status(node), unblocks }];
   });
-  return { counts, buildable, waiting, features, decisions };
+  const possibilities = Array.flatMap(architecture.entries, ({ id, node }): Array<Waiting> => {
+    if (node._tag !== "Possibility") return [];
+    const on = possibilityBlockers(architecture, id);
+    return on.length === 0 ? [] : [{ id, on }];
+  });
+  return { counts, buildable, waiting, features, decisions, possibilities };
 };
 
 /** What another answer to a decision would change. */
@@ -221,7 +242,7 @@ export const brief: {
   });
   const possibilities = Array.flatMap(linked("EnabledBy"), (other) => {
     const found = architecture.nodes[other];
-    return found === undefined || found._tag !== "Possibility" ? [] : [`${found.title}: ${found.story}${found.waitsFor === undefined ? "" : ` Waits for: ${found.waitsFor}`}`];
+    return found === undefined || found._tag !== "Possibility" ? [] : [`${found.title} (\`${other}\`)`];
   });
   return Option.some(Array.join([
     `# ${node.title}`,
@@ -237,7 +258,7 @@ export const brief: {
     `- **Status:** ${waiting.length === 0 ? "buildable now" : `waits on ${list(architecture, waiting)}`}.`,
     ...section("Decisions", decisions),
     ...section("Findings", findings),
-    ...section("Possibilities", possibilities),
+    ...section(`Possible with it (how each is built: \`${catalogPath}\`)`, possibilities),
     ...section("Modules", modules),
     ...section("Layout", Layout.rulesFor(Array.contains(node.runs, "rust") ? "rust" : Array.contains(node.runs, "jvm") ? "kotlin" : "typescript")),
   ], "\n"));
@@ -332,3 +353,53 @@ export const withTree: {
   (architecture: Architecture): (agents: string) => string;
   (agents: string, architecture: Architecture): string;
 } = dual(2, (agents: string, architecture: Architecture): string => replaceSection(agents, treeMarkers, `\`\`\`\n${tree(architecture)}\n\`\`\``));
+
+/** Where `--scaffold` writes the catalog of possibilities. */
+export const catalogPath = `${Layout.roots.architecture}/POSSIBILITIES.md`;
+
+const areaNames: Readonly<Record<Model.Area, string>> = {
+  games: "Games and worlds",
+  web: "Browsers, phones and clients",
+  ai: "AI and programs that play",
+  development: "Building and testing games",
+  operations: "Running servers",
+  hosting: "Hosting as a business",
+  community: "Communities, trust and federation",
+  world: "Other games and the real world",
+  access: "Accessibility and education",
+  platform: "The platform itself",
+};
+
+/**
+ * Every possibility by area: what someone experiences, the least their own code needs, what of ours it rests on and
+ * which decision it still waits on. Generated, as the briefs are: the graph is the one source.
+ */
+export const catalog = (architecture: Architecture): string => {
+  const all = Array.flatMap(architecture.entries, ({ id, node }) => (node._tag === "Possibility" ? [{ id, node }] : []));
+  const areas = Array.flatMap(Record.toEntries(areaNames), ([area, name]) => {
+    const inArea = Array.filter(all, ({ node }) => node.area === area);
+    if (inArea.length === 0) return [];
+    return ["", `## ${name}`, ...Array.flatMap(inArea, ({ id, node }) => {
+      const enablers = Array.map(Array.filter(architecture.edges, (edge) => edge.from === id && edge.relation._tag === "EnabledBy"), (edge) => edge.to);
+      const waits = possibilityBlockers(architecture, id);
+      return [
+        "",
+        `### ${node.title} (\`${id}\`)`,
+        "",
+        node.story,
+        ...(node.how === undefined ? [] : ["", `**How:** ${node.how}`]),
+        "",
+        `**Rests on:** ${list(architecture, enablers)}.${waits.length === 0 ? "" : ` **Waits on the decisions:** ${Array.join(Array.map(waits, (decision) => `\`${decision}\``), ", ")}.`}${node.waitsFor === undefined ? "" : ` **Waits for:** ${node.waitsFor}`}`,
+      ];
+    })];
+  });
+  return Array.join([
+    "<!-- Generated by `bun run architecture --scaffold` from architecture/src/Possibilities.ts; do not edit. -->",
+    "",
+    "# What can be built on Minekube",
+    "",
+    `${all.length} things people could build, each with only their own code on what exists: the least it needs, and what of ours it rests on. If one needs a change to Minekube, the primitives are missing something; if many need the same, a lower one may be found.`,
+    ...areas,
+    "",
+  ], "\n");
+};

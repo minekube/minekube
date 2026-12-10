@@ -8,8 +8,8 @@ What only holds inside a JVM: Jvm.attempt for checked exceptions, fromJava and t
 - **Origin:** reworked from the old tree at `3283cc0a`: `packages/sdk/runtime/src/Jvm.ts`, `packages/sdk/runtime/src/Values.ts`, `packages/sdk/runtime/src/java.ts`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`), JVM connector (`jvmConnector`) (`crates/jvm`). Anything else is a change to the graph first.
 - **Used by:** Paper platform (`platformPaper`), Minestom platform (`platformMinestom`), Velocity platform (`platformVelocity`), Client platform (`platformClient`).
-- **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Route players (`routePlayers`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Many matches in one server (`manyMatches`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Status:** waits on What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`).
+- **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Route players (`routePlayers`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Many matches in one server (`manyMatches`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
+- **Status:** buildable now.
 
 ## Decisions
 
@@ -20,9 +20,9 @@ What only holds inside a JVM: Jvm.attempt for checked exceptions, fromJava and t
 - Effect's own layers run on web globals: FetchHttpClient on fetch, Socket.layerWebSocketConstructorGlobal on WebSocket, its scheduler and sleep on setTimeout; Effect.acquireDisposable scopes any Disposable. (read in effect 4.2.1, http/FetchHttpClient.ts, socket/Socket.ts, Scheduler.ts, Effect.ts, 2026-12-10)
 - The old prelude already makes a bundle's context a web runtime: timers through the host's scheduler on the main thread, fetch and WebSocket by the JDK, URL after the URL Standard, AbortController and EventTarget after the DOM Standard, TextEncoder, performance, console. (read in old tree, packages/sdk/runtime/src/prelude.ts, 2026-12-10)
 
-## Possibilities
+## Possible with it (how each is built: `architecture/POSSIBILITIES.md`)
 
-- A compatibility date per bundle: A bundle names the runtime behaviour it was built for, as a Worker's compatibility_date, so a runtime update can change a global without changing it under older bundles. Waits for: A change to a global that would break existing bundles.
+- A compatibility date per bundle (`compatibilityDate`)
 
 ## Layout
 

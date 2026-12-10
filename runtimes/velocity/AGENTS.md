@@ -8,11 +8,11 @@ The runtime as a Velocity plugin, for proxy bundles.
 - **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`), JVM connector (`jvmConnector`) (`crates/jvm`), Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
 - **Used by:** Velocity platform (`platformVelocity`).
 - **Serves:** Route players (`routePlayers`), Stay connected (`stayConnected`), Minekube as a service (`minekubeService`).
-- **Status:** waits on What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** buildable now.
 
 ## Decisions
 
-- What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`): proposed: A pipeline with no hand in it: Renovate notices every version, with custom datasources for PaperMC's builds, Mojang's version manifest, Fabric's meta and Minestom's releases; one data file names the versions under test, and tests, docs and the CLI read it, never a version of their own; the type generator regenerates from the new jars and Mojang's data generator; runtimes call only public APIs (Paper's API, never the server's internals; Fabric's API with Mojang's official names), so most versions only regenerate; the version matrix runs the acceptances on each; the versions that pass become the supported versions in the runtime's release manifest; a bundle is checked against a new version by type-checking it against the new types; the edge reads only the handshake, which one version in a decade changed (the transfer intent)
+- What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`): A pipeline with no hand in it: Renovate notices every version, with custom datasources for PaperMC's builds, Mojang's version manifest, Fabric's meta and Minestom's releases; one data file names the versions under test, and tests, docs and the CLI read it, never a version of their own; the type generator regenerates from the new jars and Mojang's data generator; runtimes call only public APIs (Paper's API, never the server's internals; Fabric's API with Mojang's official names), so most versions only regenerate; the version matrix runs the acceptances on each; the versions that pass become the supported versions in the runtime's release manifest; a bundle is checked against a new version by type-checking it against the new types; the edge reads only the handshake, which one version in a decade changed (the transfer intent); mk init's template carries the same Renovate configuration, so a project's own servers get a new version as a pull request too; on the day a version ships, players on it join older servers through protocol translation beside the server (as ViaVersion)
 - What may the JVM side contain? (`mechanismOnly`): Mechanism only; features are bundles.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks. Files as Effect names its own: modules PascalCase in src, implementation camelCase in src/internal closed by exports, folders lowercase; a module's tests in test/, an Effect UI component's beside it by kind (.story, .scene, .play, .cases); each feature's acceptance in acceptance/<feature>.test.ts; nothing in the tree that no block places, and Layout checks all of it.
 
@@ -20,9 +20,9 @@ The runtime as a Velocity plugin, for proxy bundles.
 
 - The old tree names platform versions by hand in about a hundred places, mostly tests, docs and the CLI, and has no bot that notices new versions. (read in the old tree, git grep for 26.3 outside generated files, 2026-12-10)
 
-## Possibilities
+## Possible with it (how each is built: `architecture/POSSIBILITIES.md`)
 
-- Every client version, tested: Each protocol version a proxy serves is joined by Mojang's own client of that version, as Passage's client conformance does.
+- Every client version, tested (`versionMatrix`)
 
 ## Layout
 

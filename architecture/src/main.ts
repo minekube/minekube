@@ -134,7 +134,8 @@ const program = Effect.gen(function* () {
     const agents = path.join(root, "AGENTS.md");
     const current = yield* fs.readFileString(agents);
     yield* fs.writeFileString(agents, Report.withTree(current, minekube));
-    return yield* Console.log(`Wrote the tree in AGENTS.md and the briefs of ${folders.length} folders`);
+    yield* fs.writeFileString(path.join(root, Report.catalogPath), Report.catalog(minekube));
+    return yield* Console.log(`Wrote the tree in AGENTS.md, the briefs of ${folders.length} folders and ${Report.catalogPath}`);
   }
   if (Array.contains(process.argv, "--json")) {
     const json = yield* Schema.encodeEffect(Schema.fromJsonString(Document))({
@@ -158,6 +159,9 @@ const program = Effect.gen(function* () {
   yield* Console.log("\nDecisions that unblock the most:");
   const ranked = Array.sort(Array.filter(summary.decisions, (decision) => decision.status !== "decided"), byUnblocks);
   for (const { id, status, unblocks } of ranked) yield* Console.log(`  ${id} (${status}): unblocks ${unblocks}`);
+  const possible = summary.counts["Possibility"] ?? 0;
+  yield* Console.log(`\nPossibilities: ${possible}, possible on what is decided: ${possible - summary.possibilities.length}; waiting (${summary.possibilities.length}):`);
+  for (const { id, on } of summary.possibilities) yield* Console.log(`  ${id}: ${Array.join(on, ", ")}`);
   const breaking = Array.filter(alternatives(minekube), (whatIf) => whatIf.breaks.length > 0);
   yield* Console.log("\nOther answers that would break a law:");
   for (const { decision, option, breaks } of breaking) {

@@ -9,7 +9,7 @@ Velocity's native API for proxy bundles.
 - **May use only:** Core (`core`) (`packages/minekube`), JVM platform (`platformJvm`) (`packages/platform/jvm`), Velocity runtime (`velocityRuntime`) (`runtimes/velocity`), Platform types (`platformTypes`) (`packages/types/paper`, `packages/types/minestom`, `packages/types/velocity`, `packages/types/minecraft`). Anything else is a change to the graph first.
 - **Used by:** Entry (`entry`).
 - **Serves:** Route players (`routePlayers`), Stay connected (`stayConnected`), Minekube as a service (`minekubeService`).
-- **Status:** waits on What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** buildable now.
 
 ## Decisions
 
@@ -20,9 +20,11 @@ Velocity's native API for proxy bundles.
 
 - Hytale's dedicated server runs on Java 25, loads Java plugins from its plugins folder and speaks QUIC over UDP. (https://support.hytale.com/hc/en-us/articles/45326769420827, 2026-12-10)
 
-## Possibilities
+## Possible with it (how each is built: `architecture/POSSIBILITIES.md`)
 
-- Games beyond Minecraft: Another game uses the same layers: keys, domains, capabilities, releases, hosts and telemetry know no game; a JVM game server such as Hytale's gets a runtime, a platform package and generated types as Paper does, its edge reads QUIC's SNI over UDP as it reads TLS's, and a server outside the JVM gets a runtime of its own. Waits for: A first game beside Minecraft, and a check that its client sends a name the edge can route by.
+- Games beyond Minecraft (`otherGames`)
+- Every version in one world (`everyVersion`)
+- One rule on several platforms (`portableRules`)
 
 ## Layout
 

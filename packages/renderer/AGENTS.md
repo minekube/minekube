@@ -8,7 +8,7 @@ Minecraft in the browser from Mojang's own assets.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/sdk/view`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** nothing of ours. Anything else is a change to the graph first.
 - **Used by:** Dashboard (`dashboard`).
-- **Serves:** Live view and recordings (`liveView`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
+- **Serves:** Live view and recordings (`liveView`), Dashboard (`dashboardFeature`), Play in the browser (`playInBrowser`), One panel for every host (`serverPanel`), Views in the browser (`webViews`), Minekube as a service (`minekubeService`).
 - **Status:** buildable now.
 
 ## Decisions
@@ -18,13 +18,17 @@ Minecraft in the browser from Mojang's own assets.
 
 ## Findings
 
+- @alchemy.run/domain ships an EffectUI binding and names Cloudflare, AWS and Effect Cluster packages as peer dependencies. (read in @alchemy.run/domain package.json and EffectUI.ts, 2026-12-09)
 - effect/ui cannot run a whole component in a worker; only Commands move. (read in effect 4.2.1, ui/, 2026-12-09)
 - Paper.event's toMessage runs synchronously in Paper's dispatch with the current model, and cancel: true cancels the event in the same tick. (read in old tree, the Paper SDK's event subscription, 2026-12-09)
 - All modules of effect/ui are unstable in Effect 4.2; UiRpc and UiHttpApi came in 4.2.1 as experimental. (read in effect 4.2.1, ui/, 2026-12-09)
 
-## Possibilities
+## Possible with it (how each is built: `architecture/POSSIBILITIES.md`)
 
-- Cameras: Hosted clients film a world for the live view and recordings.
+- Cameras (`cameras`)
+- Builds on real streets (`streetAr`)
+- A film studio for replays (`replayStudio`)
+- State of a service shown live (`hubOnDomainUi`)
 
 ## Layout
 

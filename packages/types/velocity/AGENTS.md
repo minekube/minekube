@@ -11,8 +11,8 @@
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/types`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
 - **Used by:** Paper platform (`platformPaper`), Minestom platform (`platformMinestom`), Velocity platform (`platformVelocity`), Client platform (`platformClient`).
-- **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Route players (`routePlayers`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Real types (`realTypes`), Many matches in one server (`manyMatches`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Coding agents build it (`codingAgents`).
-- **Status:** waits on What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Route players (`routePlayers`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Real types (`realTypes`), Many matches in one server (`manyMatches`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Coding agents build it (`codingAgents`).
+- **Status:** buildable now.
 
 ## Decisions
 
@@ -23,9 +23,11 @@
 
 - Hytale's dedicated server runs on Java 25, loads Java plugins from its plugins folder and speaks QUIC over UDP. (https://support.hytale.com/hc/en-us/articles/45326769420827, 2026-12-10)
 
-## Possibilities
+## Possible with it (how each is built: `architecture/POSSIBILITIES.md`)
 
-- Games beyond Minecraft: Another game uses the same layers: keys, domains, capabilities, releases, hosts and telemetry know no game; a JVM game server such as Hytale's gets a runtime, a platform package and generated types as Paper does, its edge reads QUIC's SNI over UDP as it reads TLS's, and a server outside the JVM gets a runtime of its own. Waits for: A first game beside Minecraft, and a check that its client sends a name the edge can route by.
+- Games beyond Minecraft (`otherGames`)
+- An AI ports old plugins (`pluginPorter`)
+- One rule on several platforms (`portableRules`)
 
 ## Layout
 

@@ -109,11 +109,22 @@ export type Evidence = typeof Evidence.Type;
 export const Finding = Schema.TaggedStruct("Finding", { claim: Text, evidence: Evidence, date: Day });
 export type Finding = typeof Finding.Type;
 
+/** Where a possibility belongs, for the catalog and the docs' use cases. */
+export const Area = Schema.Literals(["games", "web", "ai", "development", "operations", "hosting", "community", "world", "access", "platform"]);
+export type Area = typeof Area.Type;
+
 /**
- * What the architecture makes possible without planning it: kept, so no later choice closes it unknowingly.
- * `waitsFor` names what has to come first.
+ * What the architecture makes possible without planning it: kept, so no later choice closes it unknowingly, and to
+ * test the primitives against: each one is built by someone's own code on what exists. `how` is the least that code
+ * needs, `waitsFor` what has to come first.
  */
-export const Possibility = Schema.TaggedStruct("Possibility", { title: Text, story: Text, waitsFor: Schema.optionalKey(Text) });
+export const Possibility = Schema.TaggedStruct("Possibility", {
+  area: Area,
+  title: Text,
+  story: Text,
+  how: Schema.optionalKey(Text),
+  waitsFor: Schema.optionalKey(Text),
+});
 export type Possibility = typeof Possibility.Type;
 
 /**

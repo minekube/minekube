@@ -7,8 +7,8 @@ Minekube's lobby: a game on the same SDKs, part of our stack.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `apps/networks/hub`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Minestom platform (`platformMinestom`) (`packages/platform/minestom`), Transfer (`transfer`) (`packages/minekube/src/Transfer.ts`), IAM (`iam`) (`services/iam`), Presence (`presence`) (`packages/minekube/src/Presence.ts`), Parties (`parties`) (`services/parties`). Anything else is a change to the graph first.
 - **Used by:** Minekube's stack (`minekubeDeployment`).
-- **Serves:** Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
-- **Status:** waits on Who is 'you' to Minekube: a Minecraft account, an account with a service, or your keys? (`personIdentity`), What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Serves:** Hub (`hubFeature`), Minekube as a service (`minekubeService`).
+- **Status:** buildable now.
 
 ## Decisions
 
@@ -18,9 +18,14 @@ Minekube's lobby: a game on the same SDKs, part of our stack.
 
 ## Findings
 
+- @alchemy.run/domain ships an EffectUI binding and names Cloudflare, AWS and Effect Cluster packages as peer dependencies. (read in @alchemy.run/domain package.json and EffectUI.ts, 2026-12-09)
 - effect/ui cannot run a whole component in a worker; only Commands move. (read in effect 4.2.1, ui/, 2026-12-09)
 - Paper.event's toMessage runs synchronously in Paper's dispatch with the current model, and cancel: true cancels the event in the same tick. (read in old tree, the Paper SDK's event subscription, 2026-12-09)
 - All modules of effect/ui are unstable in Effect 4.2; UiRpc and UiHttpApi came in 4.2.1 as experimental. (read in effect 4.2.1, ui/, 2026-12-09)
+
+## Possible with it (how each is built: `architecture/POSSIBILITIES.md`)
+
+- State of a service shown live (`hubOnDomainUi`)
 
 ## Layout
 

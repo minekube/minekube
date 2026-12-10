@@ -218,7 +218,7 @@ it.effect("a possibility opened by an undecided decision breaks possible", () =>
       oldTree: "test",
       nodes: {
         ...nodes,
-        later: { _tag: "Possibility", title: "Later", story: "s" },
+        later: { _tag: "Possibility", area: "platform", title: "Later", story: "s" },
         known: { _tag: "Finding", claim: "c", evidence: { _tag: "Documented", url: "https://example.com" }, date: "2026-12-10" },
       },
       uses: { runtime: ["key"], service: ["runtime"] },
