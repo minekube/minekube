@@ -16,7 +16,7 @@ Starts servers and bundles on request, within the grants its owner signed, on a 
 - How is our TypeScript written? (`useEffect`): With Effect everywhere: no async/await, no try/catch, no assertions; Schema, Layer, Scope.
 - Which JavaScript runtime and package manager for tools? (`useBun`): Bun.
 - Whose game servers does Minekube run? (`noUserServers`): No one's: servers run on hosts their developers own.
-- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks. Files as Effect names its own: modules PascalCase in src, implementation camelCase in src/internal closed by exports, folders lowercase; a module's tests in test/, an Effect UI component's beside it by kind (.story, .scene, .play, .cases); each feature's acceptance in acceptance/<feature>.test.ts; nothing in the tree that no block places, and Layout checks all of it.
 - How does the non-game part of the stack ship? (`oneBinary`): One Rust binary per machine, mk node, owns the data path (edge, relay, blobs, gossip) and an endpoint per program, so each keeps its own key; control (host, services, CLI) is Effect on Bun, driving it over a local socket; blobs move between node and disk, programs see hashes and paths.
 
 ## Findings
@@ -26,4 +26,10 @@ Starts servers and bundles on request, within the grants its owner signed, on a 
 ## Possibilities
 
 - Machines that only run an edge: An edge machine needs the Rust binary alone, no Bun and no JVM.
+
+## Layout
+
+- Modules are PascalCase files in `src/`, one concept each (`Capability.ts`), imported as namespaces; implementation goes in `src/internal/` in camelCase, closed to importers by `"./internal/*": null` in `exports`.
+- Tests are `it.effect` from `@effect/vitest`: a module's in `test/<Module>.test.ts`; an Effect UI component's beside it as `<Component>.story.test.ts` (update), `.scene.test.ts` (view) and `.play.test.ts` (mounted), its named states in `<Component>.cases.ts`.
+- A fact about another library this block relies on is a learning test here, named by a finding's `Tested` evidence.
 <!-- /brief -->

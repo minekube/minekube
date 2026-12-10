@@ -4,7 +4,7 @@
 import { Array, Option } from "effect";
 import { closure, layerOf } from "./Architecture.ts";
 import type { Law, PrincipleLaws } from "./Laws.ts";
-import type { minekube } from "./minekube.ts";
+import type { minekube } from "./Minekube.ts";
 
 const noFeatureCodeOnJvm: Law = {
   name: "noFeatureCodeOnJvm",

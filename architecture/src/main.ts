@@ -8,9 +8,10 @@ import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Array, Console, Effect, FileSystem, Option, Order, Path, Record, Schema, String } from "effect";
 import * as Architecture from "./Architecture.ts";
 import * as Laws from "./Laws.ts";
-import { minekube } from "./minekube.ts";
+import * as Layout from "./Layout.ts";
+import { minekube } from "./Minekube.ts";
 import * as Model from "./Model.ts";
-import { principleLaws } from "./principles.ts";
+import { principleLaws } from "./Principles.ts";
 import * as Report from "./Report.ts";
 import * as Work from "./Work.ts";
 
@@ -67,14 +68,19 @@ const readTree = Effect.gen(function* () {
   const built = yield* ids(Array.flatMap(minekube.entries, ({ id, node }) =>
     node._tag === "Block" && node.at !== undefined ? [when(id, Effect.map(Effect.forEach(node.at, holdsCode, { concurrency: 4 }), Array.every((yes) => yes)))] : []
   ));
-  const storied = yield* ids(Array.flatMap(minekube.entries, ({ id, node }) => (node._tag === "Feature" && node.acceptance !== undefined ? [when(id, exists(node.acceptance))] : [])));
-  const accepted = yield* ids(Array.flatMap(minekube.entries, ({ id, node }) =>
-    node._tag === "Feature" && node.acceptance !== undefined && storied.has(id) ? [when(id, Effect.map(read(node.acceptance), (text) => !String.includes(".fails(")(text)))] : []
+  const acceptance = (id: string) => `${Layout.roots.acceptance}/${id}.test.ts`;
+  const features = Array.filter(minekube.entries, ({ node }) => node._tag === "Feature");
+  const specified = yield* ids(Array.map(features, ({ id }) => when(id, exists(acceptance(id)))));
+  const accepted = yield* ids(Array.map(Array.filter(features, ({ id }) => specified.has(id)), ({ id }) =>
+    when(id, Effect.map(read(acceptance(id)), (text) => !String.includes(".fails(")(text)))
+  ));
+  const waiting = new Set(Array.flatMap(minekube.entries, ({ id, node }) =>
+    node._tag === "Finding" && node.evidence._tag === "Tested" && String.startsWith(`${Layout.evidence}/`)(node.evidence.file) ? [id] : []
   ));
   const lingering = yield* ids(Array.flatMap(minekube.entries, ({ id, node }) =>
     node._tag === "Retired" ? [when(id, Effect.map(Effect.forEach(node.where, exists, { concurrency: 4 }), Array.some((yes) => yes)))] : []
   ));
-  return { built, storied, accepted, lingering } satisfies Work.Tree;
+  return { built, specified, accepted, lingering, waiting } satisfies Work.Tree;
 });
 
 const program = Effect.gen(function* () {

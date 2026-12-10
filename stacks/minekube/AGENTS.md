@@ -15,7 +15,7 @@ Minekube's own instance (api.minekube.com, play.g.minekube.net, the hub), declar
 - How does a project declare what it runs? (`alchemyConfig`): Alchemy v2 resources, read by the same core as the CLI.
 - Whose game servers does Minekube run? (`noUserServers`): No one's: servers run on hosts their developers own.
 - Where does Minekube's own deployment live? (`ownArea`): stacks/minekube, a user of the stack like any other.
-- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks. Files as Effect names its own: modules PascalCase in src, implementation camelCase in src/internal closed by exports, folders lowercase; a module's tests in test/, an Effect UI component's beside it by kind (.story, .scene, .play, .cases); each feature's acceptance in acceptance/<feature>.test.ts; nothing in the tree that no block places, and Layout checks all of it.
 - Is the Minekube API needed for things to run? (`apiOptional`): No: a join, a rollout, a right and federation need primitives only; api.minekube.com is our stack bundling the services we run, a convenience anyone may replace in part or whole.
 
 ## Findings
@@ -27,4 +27,10 @@ Minekube's own instance (api.minekube.com, play.g.minekube.net, the hub), declar
 - `entry`: Entry (`entry`). Our domains' entry program, which a domain needs only to route or to hold players: a Velocity proxy bundle the edge connects first, holding the capability to serve the domain (without one, the edge goes to a game server that holds it). It picks the server, moves players when one fails or drains, and sends them back where they came from; anyone writes their own.
 - `hub`: Hub (`hub`). Minekube's lobby: a game on the same SDKs, part of our stack.
 - `website`: minekube.com (`website`). The website and docs.
+
+## Layout
+
+- Modules are PascalCase files in `src/`, one concept each (`Capability.ts`), imported as namespaces; implementation goes in `src/internal/` in camelCase, closed to importers by `"./internal/*": null` in `exports`.
+- Tests are `it.effect` from `@effect/vitest`: a module's in `test/<Module>.test.ts`; an Effect UI component's beside it as `<Component>.story.test.ts` (update), `.scene.test.ts` (view) and `.play.test.ts` (mounted), its named states in `<Component>.cases.ts`.
+- A fact about another library this block relies on is a learning test here, named by a finding's `Tested` evidence.
 <!-- /brief -->

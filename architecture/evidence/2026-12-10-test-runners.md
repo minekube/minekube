@@ -1,6 +1,6 @@
 # Test runners for Effect code on Bun and Workers
 
-Date: 2026-12-10. Bun 1.4.4, Vitest 5.1.2, @effect/vitest 4.2.1, effect 4.2.1, @cloudflare/vitest-plugin 1.10.3, alchemy and @alchemy.run/test 2.0.0-beta.88, on macOS arm64. The spike project was not kept; what is cheap to repeat lives on as tests in this folder (`vitest.test.ts`, `bun.test.ts`).
+Date: 2026-12-10. Bun 1.4.4, Vitest 5.1.2, @effect/vitest 4.2.1, effect 4.2.1, @cloudflare/vitest-plugin 1.10.3, alchemy and @alchemy.run/test 2.0.0-beta.88, on macOS arm64. The spike project was not kept; what is cheap to repeat lives on as tests in this folder (`EffectVitest.test.ts`, `BunUnixSocket.test.ts`).
 
 ## Vitest on Bun
 

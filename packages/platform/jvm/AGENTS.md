@@ -23,4 +23,10 @@ What only holds inside a JVM: Jvm.attempt for checked exceptions, fromJava and t
 ## Possibilities
 
 - A compatibility date per bundle: A bundle names the runtime behaviour it was built for, as a Worker's compatibility_date, so a runtime update can change a global without changing it under older bundles. Waits for: A change to a global that would break existing bundles.
+
+## Layout
+
+- Modules are PascalCase files in `src/`, one concept each (`Capability.ts`), imported as namespaces; implementation goes in `src/internal/` in camelCase, closed to importers by `"./internal/*": null` in `exports`.
+- Tests are `it.effect` from `@effect/vitest`: a module's in `test/<Module>.test.ts`; an Effect UI component's beside it as `<Component>.story.test.ts` (update), `.scene.test.ts` (view) and `.play.test.ts` (mounted), its named states in `<Component>.cases.ts`.
+- A fact about another library this block relies on is a learning test here, named by a finding's `Tested` evidence.
 <!-- /brief -->

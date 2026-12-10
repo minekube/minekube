@@ -15,7 +15,7 @@ GraalJS in the server: one context per bundle, load and swap on save, JS kept on
 - Where does the code go that only holds for a bundle inside a JVM? (`jvmHostCode`): The runtime is a web runtime and has no contract of its own: web globals after WinterTC (timers, fetch, WebSocket, URL, AbortController, TextEncoder, console, reportError) and import.meta.hot live in the runtime's prelude; game time comes from the platform's API, tokens from capabilities over the connector; @minekube/platform-jvm holds only Java interop and the connector protocol; AutoCloseable becomes Disposable, so Effect.acquireDisposable replaces Jvm.acquire; the core minekube is free of any runtime.
 - What may the JVM side contain? (`mechanismOnly`): Mechanism only; features are bundles.
 - Which JavaScript engine runs bundles in a server? (`graalJs`): GraalJS on Oracle GraalVM.
-- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks. Files as Effect names its own: modules PascalCase in src, implementation camelCase in src/internal closed by exports, folders lowercase; a module's tests in test/, an Effect UI component's beside it by kind (.story, .scene, .play, .cases); each feature's acceptance in acceptance/<feature>.test.ts; nothing in the tree that no block places, and Layout checks all of it.
 
 ## Findings
 
@@ -33,4 +33,8 @@ GraalJS in the server: one context per bundle, load and swap on save, JS kept on
 - `Permissions.kt`: Permissions (`permissions`). A bundle's manifest names its permissions; the runtime gives its context only the Java methods they allow (GraalJS CONSTRAINED, allowlist generated). A scope 'for one player' is kept open for player bundles, which get a contract the domain offers instead of the platform's API.
 - `Forwarding.kt`: Forwarding (`forwarding`). A server accepts players a proxy forwards when the proxy's key holds a capability its domain granted, in place of Velocity's shared secret; each runtime hooks it into its platform's login.
 - `Workers.kt`: Worker platform (`workerPlatform`). Effect's WorkerPlatform and WorkerRunnerPlatform for GraalJS: another context of the same bundle on its own thread, messages between.
+
+## Layout
+
+- Files are PascalCase; sources in `src/main/kotlin`, tests in `src/test/kotlin`.
 <!-- /brief -->

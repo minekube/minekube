@@ -1,7 +1,8 @@
 /**
  * What is left to do, from the graph and the state of the tree alone: nothing is ticked off by hand. A block is built
- * when its folder holds code, a feature is accepted when its acceptance no longer `.fails`, and a retired concept is
- * gone when its paths are. The front of the work is what can start now, ranked by how much it unblocks.
+ * when its folder holds code, a feature is accepted when its acceptance (`acceptance/<id>.test.ts`) no longer
+ * `.fails`, a learning test has moved once the block that relies on it is built, and a retired concept is gone when its
+ * paths are. The front of the work is what can start now, acceptances first, then by how much a step unblocks.
  */
 import { Array, Graph, Option, Order } from "effect";
 import { dual } from "effect/Function";
@@ -12,28 +13,31 @@ export interface Tree {
   /** Blocks whose folders hold code. */
   readonly built: ReadonlySet<string>;
   /** Features whose acceptance file exists. */
-  readonly storied: ReadonlySet<string>;
+  readonly specified: ReadonlySet<string>;
   /** Features whose acceptance passes: it exists and no longer `.fails`. */
   readonly accepted: ReadonlySet<string>;
   /** Retired concepts with a path still in the tree. */
   readonly lingering: ReadonlySet<string>;
+  /** Findings whose learning test still waits in `architecture/evidence`. */
+  readonly waiting: ReadonlySet<string>;
 }
 
 /**
- * One step at the front: write a feature's story first (its acceptance, `.fails` until it works), build a block whose
- * blocks are built, make a feature's acceptance pass once its blocks are built, or delete what a retired concept left.
+ * One step at the front: write a feature's acceptance first (`.fails` until it works), build a block whose blocks are
+ * built, make an acceptance pass once the feature's blocks are built, move a learning test beside the built block that
+ * relies on it, or delete what a retired concept left.
  */
 export interface Step {
-  readonly kind: "story" | "build" | "accept" | "delete";
+  readonly kind: "accept" | "build" | "pass" | "move" | "delete";
   readonly id: string;
   readonly title: string;
   /** How many blocks and features not yet done need it, directly or through others. */
   readonly unblocks: number;
 }
 
-/** Stories first, outside in; then by how much a step unblocks. */
+/** Acceptances first, outside in; then by how much a step unblocks. */
 const byUnblocks = Order.combine(
-  Order.mapInput(Order.Boolean, (step: Step) => step.kind !== "story"),
+  Order.mapInput(Order.Boolean, (step: Step) => step.kind !== "accept"),
   Order.mapInput(Order.flip(Order.Number), (step: Step) => step.unblocks),
 );
 
@@ -68,14 +72,19 @@ export const next: {
       return !tree.built.has(id) && ready ? [{ kind: "build", id, title: node.title, unblocks: unblocks(id) }] : [];
     }
     if (node._tag !== "Feature" || tree.accepted.has(id)) return [];
-    // The story comes first, so the work on a feature starts from what its user sees; it is asked for where a target
-    // names the feature, or once the feature's blocks are built.
+    // The acceptance comes first, so the work on a feature starts from what its user sees; it is asked for where a
+    // target names the feature, or once the feature's blocks are built.
     const ready = Array.every(blocksOf(id), (entry) => tree.built.has(entry.id));
-    if (!tree.storied.has(id)) return ready || Option.contains(target, id) ? [{ kind: "story", id, title: node.title, unblocks: unblocks(id) }] : [];
-    return ready ? [{ kind: "accept", id, title: node.title, unblocks: unblocks(id) }] : [];
+    if (!tree.specified.has(id)) return ready || Option.contains(target, id) ? [{ kind: "accept", id, title: node.title, unblocks: unblocks(id) }] : [];
+    return ready ? [{ kind: "pass", id, title: node.title, unblocks: unblocks(id) }] : [];
   });
-  const deletions = Array.flatMap(architecture.entries, ({ id, node }): ReadonlyArray<Step> =>
-    node._tag === "Retired" && tree.lingering.has(id) ? [{ kind: "delete", id, title: node.title, unblocks: 0 }] : []
-  );
-  return [...Array.sort(steps, byUnblocks), ...deletions];
+  const supported = (id: string) => Array.filter(architecture.edges, (edge) => edge.from === id && edge.relation._tag === "Supports" && tree.built.has(edge.to));
+  const chores = Array.flatMap(architecture.entries, ({ id, node }): ReadonlyArray<Step> => {
+    if (node._tag === "Retired" && tree.lingering.has(id)) return [{ kind: "delete", id, title: node.title, unblocks: 0 }];
+    if (node._tag === "Finding" && tree.waiting.has(id) && supported(id).length > 0) {
+      return [{ kind: "move", id, title: `${node.claim} → test/ of ${Array.join(Array.map(supported(id), (edge) => edge.to), ", ")}`, unblocks: 0 }];
+    }
+    return [];
+  });
+  return [...Array.sort(steps, byUnblocks), ...chores];
 });

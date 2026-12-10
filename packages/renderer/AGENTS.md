@@ -14,11 +14,17 @@ Minecraft in the browser from Mojang's own assets.
 ## Decisions
 
 - How is a game's logic written? (`effectUi`): As an effect/ui component: model, messages, update, Commands; a host-free logic half.
-- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks. Files as Effect names its own: modules PascalCase in src, implementation camelCase in src/internal closed by exports, folders lowercase; a module's tests in test/, an Effect UI component's beside it by kind (.story, .scene, .play, .cases); each feature's acceptance in acceptance/<feature>.test.ts; nothing in the tree that no block places, and Layout checks all of it.
 
 ## Findings
 
 - effect/ui cannot run a whole component in a worker; only Commands move. (read in effect 4.2.1, ui/, 2026-12-09)
 - Paper.event's toMessage runs synchronously in Paper's dispatch with the current model, and cancel: true cancels the event in the same tick. (read in old tree, the Paper SDK's event subscription, 2026-12-09)
 - All modules of effect/ui are unstable in Effect 4.2; UiRpc and UiHttpApi came in 4.2.1 as experimental. (read in effect 4.2.1, ui/, 2026-12-09)
+
+## Layout
+
+- Modules are PascalCase files in `src/`, one concept each (`Capability.ts`), imported as namespaces; implementation goes in `src/internal/` in camelCase, closed to importers by `"./internal/*": null` in `exports`.
+- Tests are `it.effect` from `@effect/vitest`: a module's in `test/<Module>.test.ts`; an Effect UI component's beside it as `<Component>.story.test.ts` (update), `.scene.test.ts` (view) and `.play.test.ts` (mounted), its named states in `<Component>.cases.ts`.
+- A fact about another library this block relies on is a learning test here, named by a finding's `Tested` evidence.
 <!-- /brief -->

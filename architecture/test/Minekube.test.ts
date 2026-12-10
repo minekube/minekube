@@ -2,12 +2,13 @@ import { BunServices } from "@effect/platform-bun";
 import { expect, layer } from "@effect/vitest";
 import { Array, Effect, FileSystem, Graph, Option, Schema, String } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import * as Architecture from "./Architecture.ts";
-import * as Laws from "./Laws.ts";
-import { minekube, OldTree } from "./minekube.ts";
-import * as Model from "./Model.ts";
-import { principleLaws } from "./principles.ts";
-import * as Report from "./Report.ts";
+import * as Architecture from "../src/Architecture.ts";
+import * as Laws from "../src/Laws.ts";
+import * as Layout from "../src/Layout.ts";
+import { minekube, OldTree } from "../src/Minekube.ts";
+import * as Model from "../src/Model.ts";
+import { principleLaws } from "../src/Principles.ts";
+import * as Report from "../src/Report.ts";
 
 // The tests read the tree and run git, through Bun's FileSystem and ChildProcessSpawner.
 layer(BunServices.layer)((it) => {
@@ -62,19 +63,34 @@ layer(BunServices.layer)((it) => {
       expect(Array.dedupe(names).length).toBe(names.length);
     }));
 
-  it.effect("every Tested finding names a test in its file, and every acceptance names its feature and is never skipped", () =>
+  it.effect("every Tested finding names a test in its file, and no acceptance is skipped", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const root = new URL("../..", import.meta.url).pathname;
       const read = (file: string) => fs.readFileString(`${root}${file}`).pipe(Effect.orElseSucceed(() => ""));
-      const claims = Array.flatMap(minekube.entries, ({ id, node }) => {
+      /** A file, what it must contain and what it must not. */
+      interface Claim {
+        readonly id: string;
+        readonly file: string;
+        readonly needs: ReadonlyArray<string>;
+        readonly refuses: ReadonlyArray<string>;
+      }
+      const claims = Array.flatMap(minekube.entries, ({ id, node }): ReadonlyArray<Claim> => {
         if (node._tag === "Finding" && node.evidence._tag === "Tested") return [{ id, file: node.evidence.file, needs: [`"${node.evidence.name}"`], refuses: [] }];
-        if (node._tag === "Feature" && node.acceptance !== undefined) return [{ id, file: node.acceptance, needs: [`"${id}"`], refuses: [".skip("] }];
+        if (node._tag === "Feature") return [{ id, file: `${Layout.roots.acceptance}/${id}.test.ts`, needs: [], refuses: [".skip("] }];
         return [];
       });
       const broken = yield* Effect.filter(claims, ({ file, needs, refuses }) =>
         Effect.map(read(file), (text) => !Array.every(needs, (need) => String.includes(need)(text)) || Array.some(refuses, (refused) => String.includes(refused)(text))), { concurrency: 8 });
       expect(Array.map(broken, ({ id }) => id)).toEqual([]);
+    }));
+
+  it.effect("the tree keeps its shape: every file is placed by a block and named as Effect names its own", () =>
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const root = new URL("../..", import.meta.url).pathname;
+      const files = yield* spawner.lines(ChildProcess.make("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: root }));
+      expect(Layout.violations(minekube, files)).toEqual([]);
     }));
 
   it.effect("AGENTS.md shows the tree the graph lays out", () =>

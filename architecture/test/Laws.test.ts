@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest";
 import { Array, Effect, Exit } from "effect";
-import * as Architecture from "./Architecture.ts";
-import * as Laws from "./Laws.ts";
-import * as Report from "./Report.ts";
+import * as Architecture from "../src/Architecture.ts";
+import * as Laws from "../src/Laws.ts";
+import * as Report from "../src/Report.ts";
 
 // A small architecture that satisfies every law; each test below breaks it in one place.
 const options = { chosen: { title: "c" }, other: { title: "o", tradeoff: "t" } };

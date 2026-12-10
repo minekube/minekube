@@ -6,6 +6,7 @@ import { Array, Graph, Option, Order, Record, Schema, String } from "effect";
 import { dual } from "effect/Function";
 import { type Architecture, closure, layerOf, select } from "./Architecture.ts";
 import * as Laws from "./Laws.ts";
+import * as Layout from "./Layout.ts";
 import * as Model from "./Model.ts";
 
 /** Primitives and blocks, each after everything it needs. */
@@ -238,6 +239,7 @@ export const brief: {
     ...section("Findings", findings),
     ...section("Possibilities", possibilities),
     ...section("Modules", modules),
+    ...section("Layout", Layout.rulesFor(Array.contains(node.runs, "rust") ? "rust" : Array.contains(node.runs, "jvm") ? "kotlin" : "typescript")),
   ], "\n"));
 });
 

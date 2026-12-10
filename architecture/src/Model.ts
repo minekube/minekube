@@ -57,8 +57,6 @@ export const Feature = Schema.TaggedStruct("Feature", {
   core: Schema.optionalKey(Schema.Literal(true)),
   /** An operator's capability: a service, the CLI and the config surface all offer it. */
   operator: Schema.optionalKey(Schema.Literal(true)),
-  /** The test file of its acceptance: its story at the user's boundary, `.fails` until the feature works. */
-  acceptance: Schema.optionalKey(Text),
 });
 export type Feature = typeof Feature.Type;
 
