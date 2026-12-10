@@ -5,7 +5,7 @@ Games and backends to copy.
 
 - **Layer:** 4, stacks. Runs on graaljs, workers.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `examples`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Paper platform (`platformPaper`) (`packages/platform/paper`), Velocity platform (`platformVelocity`) (`packages/platform/velocity`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`), Alchemy config (`alchemy`) (`packages/alchemy`). Anything else is a change to the graph first.
+- **May use only:** Paper platform (`platformPaper`) (`packages/platform/paper`), Velocity platform (`platformVelocity`) (`packages/platform/velocity`), HTTP identity (`httpIdentity`) (`packages/minekube/src/HttpSignature.ts`), Alchemy config (`alchemy`) (`packages/alchemy`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Docs and examples (`docs`).
 - **Status:** buildable now.

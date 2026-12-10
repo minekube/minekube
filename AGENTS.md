@@ -30,9 +30,9 @@ packages/
   minekube/                      Core · minekube · core (2)
     src/
       Capability.ts              Capabilities · capabilities (2)
+      HttpSignature.ts           HTTP identity · httpIdentity (2)
       Presence.ts                Presence · presence (2)
       Release.ts                 Releases · release (2)
-      RpcIroh.ts                 RPC over iroh · rpcIroh (2)
       Transfer.ts                Transfer · transfer (2)
   oxlint/                        Lint rules · @minekube/oxlint · lint (2)
   platform/

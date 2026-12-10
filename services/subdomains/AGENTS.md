@@ -6,7 +6,7 @@ Hands out names in a zone its operator owns (arena.g.minekube.net): writes the C
 - **Package:** `@minekube/subdomains` (`services/subdomains`)
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/platform/api/src/Routes.ts`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Domain (`domain`) (a primitive), Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
+- **May use only:** Domain (`domain`) (a primitive), Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), HTTP identity (`httpIdentity`) (`packages/minekube/src/HttpSignature.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
 - **Used by:** Dashboard (`dashboard`), mk (`cli`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Status:** buildable now.
@@ -19,10 +19,12 @@ Hands out names in a zone its operator owns (arena.g.minekube.net): writes the C
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 - What is a network? (`networkIsDomain`): A domain: a name, its root key and what that key delegates, with an entry program that says who comes in. No Network type in the system.
 - Is the Minekube API needed for things to run? (`apiOptional`): No: a join, a rollout, a right and federation need primitives only; api.minekube.com is our stack bundling the services we run, a convenience anyone may replace in part or whole.
-- How do services talk, to each other and to the world? (`rpcInsideHttpOutside`): One RpcGroup per service, served by iroh beside a node or HTTPS/WebSocket on Workers; a service's address is iroh:<key> or https://…, and the caller picks the transport by it; who calls is proven by the connection or a signed request (RFC 9421), what they may by a capability, the same on both; an HttpApi only where a service wants curl and other languages.
+- How do services talk, to each other and to the world? (`rpcInsideHttpOutside`): A service is an HTTPS URL that works from anywhere, its contract an RpcGroup on Effect's HTTP or WebSocket protocol: a domain on a node resolves to an edge that forwards TLS by SNI to the service's node, which terminates it with an ACME certificate; a domain on Workers is Cloudflare's; a caller with a node reaches it through the node's HTTPS_PROXY, whose CONNECT tunnel takes iroh (n0's iroh-http-proxy/1) where the domain has a key; TLS always ends at the service; who calls is an RFC 9421 signature the caller makes through its Signer, the same on every path, and what they may is the capability in Authorization, bound to that signer; a service has the same code on Bun and on Workers.
 
 ## Findings
 
+- n0's iroh-proxy-utils (0.3.0, work in progress) carries one HTTP/1.1 connection per iroh stream under ALPN iroh-http-proxy/1, as a CONNECT tunnel or an absolute-form request; n0 publishes nothing for HTTP/3 over iroh, the community's iroh-h3 (0.4.0) does. (https://github.com/n0-computer/iroh-proxy-utils, 2026-12-10)
+- Bun's fetch over a Unix socket keeps the URL's host as Host; its WebSocket over ws+unix sends Host: localhost. (measured, `architecture/evidence/2026-12-10-bun-unix-socket.md`, 2026-12-10)
 - A z32 key is 52 characters and a DNS label may have 63, so a key is the first label of a CNAME or SRV target. (https://www.rfc-editor.org/rfc/rfc1035, 2026-12-09)
 - atproto binds a handle to an identity by a _atproto TXT record or /.well-known, checked back from the identity: a standard for name to key without DNSSEC. (https://atproto.com/specs/handle, 2026-12-09)
 - Workers open TCP sockets but no UDP, so they cannot speak iroh; a browser reaches iroh only through a relay. (https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/, 2026-12-09)
@@ -32,6 +34,8 @@ Hands out names in a zone its operator owns (arena.g.minekube.net): writes the C
 
 ## Possibilities
 
+- HTTP/3 over iroh: Calls between nodes multiplex on one connection with compressed headers, through iroh-h3 or an n0 equivalent. Waits for: iroh-h3 maturing, or n0 offering it.
+- Browsers reach services by WebTransport: A browser opens bidirectional streams to a service on a node, as web-transport-iroh allows. Waits for: A WebTransport socket in Effect.
 - Edges at any provider: Anyone runs edges on Hetzner, fly.io, OVH or others behind their Minecraft DDoS protection; the DNS behind the key's name picks one by Geo-DNS or anycast. Waits for: A check per provider that it passes raw TCP and UDP.
 - Services on Cloudflare Workers: An operator deploys a service (friends, storage on R2, parties) on Workers that other domains call over HTTPS with signed requests.
 - Services that sleep for free: A hibernatable RPC server protocol for Durable Objects lets idle services sleep. Waits for: Costs that show a need, and Effect's ping and pong as fixed bytes.
