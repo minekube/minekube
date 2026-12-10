@@ -575,21 +575,24 @@ export const minekube = Architecture.make({
       _tag: "Decision",
       question: "How are foreign bundles isolated?",
       options: {
-        constrained: { title: "CONSTRAINED now with a generated allowlist; ISOLATED opt-in after a benchmark." },
-        untrusted: { title: "UNTRUSTED", tradeoff: "Forbids Java collections, which Paper's API returns everywhere." },
+        byChoice: { title: "By who chose the code: what the operator or player chose runs TRUSTED with the whole API, as a plugin; a foreign bundle (a subscription, a bundle a server offers a client) runs on its domain's own engine with every CONSTRAINED restriction set by hand (no IO, native, processes, class loading, environment; out and err redirected) and a HostAccess of only its rights' methods, inheritance allowed so implementations and non-public classes behind an allowed method answer; a watchdog interrupts a bundle over its tick budget; a foreign worker runs ISOLATED with hard memory and CPU limits.", tradeoff: "GraalVM does not validate the restrictions: a test of ours proves files, processes, exit, sockets and the environment fail." },
+        constrained: { title: "GraalVM's CONSTRAINED policy itself", tradeoff: "No access inheritance: every implementation override must be listed, and objects of non-public classes (Adventure's *Impl, JDK collections' size) cannot be called at all." },
+        isolated: { title: "ISOLATED for every foreign bundle", tradeoff: "600 ns per host call and 18 µs per ten-element list measured: unaffordable for per-tick Paper calls." },
+        untrusted: { title: "UNTRUSTED", tradeoff: "Rejects every host list, map and iterable, which Paper's API returns everywhere." },
       },
-      selected: { option: "constrained", why: "CONSTRAINED runs on today's GraalVM with no cost per call; ISOLATED adds a heap and hard limits.", settled: false },
-      source: "assessment 2026-12-09",
+      selected: { option: "byChoice", why: "Spike 2026-12-10 on GraalVM 25.6.5.1: allowlists work at TRUSTED speed, 14,176 Paper and Adventure methods build in 58 ms, an engine per domain costs about 200 ms and 34 MB for a 950 KB bundle, interrupt stops a loop in under 5 ms and on 25.0.5 too.", settled: true },
+      revisitWhen: "GraalVM allows access inheritance under CONSTRAINED: then its policy validates what our test proves, with the same allowlist.",
+      source: "user 2026-12-10",
     },
     effectWorkers: {
       _tag: "Decision",
       question: "How does heavy work leave the tick?",
       options: {
-        effectWorkers: { title: "Effect's workers and RPC: the runtime implements WorkerPlatform for GraalJS; a Command calls the group." },
+        effectWorkers: { title: "Effect's workers and RPC: work is an RpcGroup, a Command calls it through UiRpc, and the layer provided says where it runs: inline in the tick, in a worker (the runtime implements WorkerPlatform for GraalJS: a context on a thread pool with no host access, data in and out by Schema), or remote at a service; a foreign domain's worker runs ISOLATED." },
         logicThread: { title: "A Logic.thread of our own", tradeoff: "A concept Effect already has." },
       },
-      selected: { option: "effectWorkers", why: "No new concept: the same group runs in a worker, at the edge or inline, by its protocol layer.", settled: false },
-      source: "proposal 2026-12-09",
+      selected: { option: "effectWorkers", why: "No new concept: where code runs is deployment, not code; Paper is touched only in the tick, so a worker needs no host access and is as tightly closed as a context can be.", settled: true },
+      source: "user 2026-12-10",
     },
     rpcInsideHttpOutside: {
       _tag: "Decision",
@@ -713,8 +716,7 @@ export const minekube = Architecture.make({
         perMethod: { title: "Per method", tradeoff: "Thousands of methods no operator understands." },
         named: { title: "About fifteen named rights split by reading and writing (players.read, players.message, players.manage, chat.read, world.read, world.write, commands, scheduler; for clients hud, chat.read, input), enforced per method: the type generator maps every method and event of a jar to one right by rules that are data (package or class, getters read, overrides per method), and an unmapped method is denied; names stay across Minecraft versions, the mapping is generated per jar." },
       },
-      selected: { option: "named", why: "People decide coarsely, the machine enforces finely, as browser extensions, Android and Deno do; failing closed, a new Paper version never widens rights unseen.", settled: false },
-      revisitWhen: "The GraalJS sandbox spike confirms an allowlist per method under CONSTRAINED and measures its size and build time.",
+      selected: { option: "named", why: "Spike 2026-12-10: a per-method allowlist works and builds in 58 ms. People decide coarsely, the machine enforces finely, as browser extensions, Android and Deno do; failing closed, a new Paper version never widens rights unseen.", settled: true },
       source: "user 2026-12-10",
     },
     edgeAbuse: {
@@ -733,10 +735,12 @@ export const minekube = Architecture.make({
       _tag: "Decision",
       question: "GraalJS sandboxes only its default ECMAScript version; bundles target esnext. Which gives?",
       options: {
+        default: { title: "Nothing to give: the default is 17 (ES2026) under every policy, as in TRUSTED today; only staging is TRUSTED-only, and bun lowers using." },
         sandboxVersion: { title: "Build bundles for the sandbox's version" },
         askGraalVm: { title: "Ask GraalVM for newer versions" },
       },
-      source: "assessment 2026-12-09",
+      selected: { option: "default", why: "Spike 2026-12-10: every ES2023-2026 feature probed and an Effect 4.2.1 bundle behave the same under TRUSTED, CONSTRAINED and ISOLATED.", settled: true },
+      source: "user 2026-12-10",
     },
 
     // Retired concepts of the old tree.
