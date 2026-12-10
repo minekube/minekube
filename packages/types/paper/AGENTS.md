@@ -11,7 +11,7 @@
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/types`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
 - **Used by:** Paper platform (`platformPaper`), Minestom platform (`platformMinestom`), Velocity platform (`platformVelocity`), Client platform (`platformClient`).
-- **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Route players (`routePlayers`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Real types (`realTypes`), Many matches in one server (`manyMatches`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
+- **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Route players (`routePlayers`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Real types (`realTypes`), Many matches in one server (`manyMatches`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Coding agents build it (`codingAgents`).
 - **Status:** waits on What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions

@@ -397,6 +397,7 @@ export const minekube = Architecture.make({
     minekubeService: { _tag: "Feature", title: "Minekube as a service", story: "Minekube runs its instance for everyone who does not want to run their own." },
     docs: { _tag: "Feature", title: "Docs and examples", story: "Developers learn from the website, the docs and examples to copy; every feature has a page that says it covers it." },
     observability: { _tag: "Feature", title: "See what happens", story: "An operator follows a player's connection from edge to node, server and bundle as one trace, and sees how many bytes and packets each domain moves, from where and why: in the collector they name, by the OTLP standard, not through a surface of ours." },
+    codingAgents: { _tag: "Feature", title: "Coding agents build it", story: "A coding agent builds a game and checks it alone: it reads the generated types and the folder's brief, knows from Effect's types what can fail and what code needs, runs the stories in Bun, plays it with a hosted client, and reads the messages, state and traces over MCP; a new project ships the skill and the MCP setup for it." },
     strictChecks: { _tag: "Feature", title: "Strict checks", story: "A game's project lints and type checks the way Minekube's code does." },
 
     // Decisions, settled.
@@ -1192,13 +1193,14 @@ export const minekube = Architecture.make({
     minekubeService: ["minekubeDeployment"],
     docs: ["website", "examples"],
     strictChecks: ["lint"],
+    codingAgents: ["platformTypes", "core", "cli", "hostAgent", "fabricRuntime", "lint"],
     stayConnected: ["rollout", "entry", "transfer", "platformVelocity", "runtimeCore", "forwarding"],
     observability: ["node", "rustCore", "jvmConnector", "runtimeCore", "core"],
     playerBundles: ["fabricRuntime", "permissions", "transfer", "rollout"],
   },
 
   includes: {
-    launch: ["joinByDomain", "paperGames", "realTypes", "hotReload", "storyTests", "devLive", "deploy", "ownHosting", "existingServers", "docs", "strictChecks", "observability"],
+    launch: ["joinByDomain", "paperGames", "realTypes", "hotReload", "storyTests", "devLive", "deploy", "ownHosting", "existingServers", "docs", "strictChecks", "observability", "codingAgents"],
   },
 
   acceptedThrough: {

@@ -7,7 +7,7 @@
 **The open way to build game platforms.**<br>
 Build Minecraft servers, games and whole platforms that players join by your domain. Change them live, run them anywhere, and keep the plugins you already use.
 
-[What we stand for](#what-we-stand-for) · [The web, for games](#the-web-for-games) · [What you can build](#what-you-can-build) · [How a player gets in](#how-a-player-gets-in) · [Start small, outgrow us](#start-small-outgrow-us) · [How you write it](#how-you-write-it) · [Architecture](#an-architecture-you-can-run)
+[What we stand for](#what-we-stand-for) · [The web, for games](#the-web-for-games) · [What you can build](#what-you-can-build) · [How a player gets in](#how-a-player-gets-in) · [Start small, outgrow us](#start-small-outgrow-us) · [Coding agents](#made-for-coding-agents) · [How you write it](#how-you-write-it) · [Architecture](#an-architecture-you-can-run)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-35efd0.svg)](LICENSE)
 
@@ -89,9 +89,19 @@ Every step uses the same keys, the same code and the same contracts. Moving up n
 
 Hosting is a role, not our program. Anyone can write a host on a provider's API and vouch for the servers it starts. How strongly instances are isolated (not at all, a container, gVisor, a microVM) is the host operator's choice, never ours.
 
+## Made for coding agents
+
+More and more game code is written with agents. Minekube is built so an agent can go the whole way alone, and so you can trust what it did:
+
+- **It sees the real API.** Types are generated from each platform's jars, so an agent never guesses a method name, and the compiler tells it when it is wrong.
+- **Nothing is hidden from it.** With Effect, every error, every dependency and every resource shows in the types, so an agent knows what can fail and what code needs before it runs it. Strict lint rules hold its code to the standard ours is held to.
+- **It checks its work in seconds.** Rules run as tests without a server, saving reloads the running server in a moment, and a hosted Minecraft client lets it play what it built.
+- **It sees what happens.** Every message and state, live or recorded, and the traces from edge to bundle are open to it over MCP.
+- **It knows where it is.** A new project comes with a skill and the MCP setup for agents. In this repository, every folder carries a brief, and the architecture graph names the next step.
+
 ## How you write it
 
-The code is TypeScript with [Effect](https://effect.website), for the same reason the web runs on it: it is the glue between everything. Around your server and the Java plugins on it, the same code sets the server up, adds the game's rules, routes players and runs hosts, with types, tests and a reload in a moment. The code below shows the shape the SDKs are taking.
+The code is TypeScript with [Effect](https://effect.website): the glue between everything, as on the web, and the language agents write best when every error and dependency is in the types. Around your server and the Java plugins on it, the same code sets the server up, adds the game's rules, routes players and runs hosts, with types, tests and a reload in a moment. The code below shows the shape the SDKs are taking.
 
 ```ts
 // A duel. Its world comes from an asset and is gone when the match ends: a match is
@@ -118,15 +128,32 @@ Save the file, and the running server swaps the code. Nobody reconnects.
 
 ## The layers
 
-| Layer | What lives there | Knows Minecraft? |
-|---|---|---|
-| **0 · Primitives** | Key, connection, domain, capability, edge, bundle (code is its BLAKE3 hash) | only the edge's handshake reader |
-| **1 · Data path and runtimes** | `mk node` in Rust (edge, iroh, blobs, gossip, an HTTPS proxy for its programs), the runtimes in Paper, Minestom, Velocity and Fabric, the host agent, rollout | runtimes and readers |
-| **2 · SDKs** | `minekube` (the core), one package per platform with its native API, generated types, capabilities, releases, Alchemy resources | one package per platform |
-| **3 · Services** | Hosting, iam, subdomains, storage, parties, the `mk` CLI, the dashboard. A service is an HTTPS URL with an RPC contract and runs on a node or on Cloudflare Workers. | no |
-| **4 · Deployments** | Minekube's own stack (entry, hub, website), on the same SDKs as yours | as any game does |
+Each layer builds only on those below it. Everything above the primitives is optional, and everything at the top is anyone's.
 
-Minecraft is where we start, not a limit. Another game is another reader, runtime and platform package on the same layers. Everything also shows up in OpenTelemetry, in your own collector: one trace per player session, every round linked to its players, and bytes counted per domain.
+```mermaid
+block-beta
+  columns 6
+  t4["4 · Deployments: yours, and Minekube's as one among equals"]:6
+  yours["Your stack<br/>games · routers · services"]:2
+  stack["Minekube's stack<br/>entry · hub · website"]:2
+  examples["Examples to copy"]:2
+  t3["3 · Services: HTTPS URLs with RPC contracts, on a node or on Workers"]:6
+  iam["iam<br/>Mojang · OIDC"] hosting["Hosting"] subdomains["Subdomains"] storage["Storage"] parties["Parties"] tools["mk CLI<br/>Dashboard"]
+  t2["2 · SDKs"]:6
+  core["minekube core<br/>bundles · capabilities<br/>releases · transfer"]:2
+  platforms["One package per platform<br/>Paper · Minestom<br/>Velocity · Client"]:2
+  types["Generated types<br/>from the jars"] alchemy["Alchemy<br/>resources"]
+  t1["1 · Data path and runtimes"]:6
+  node["mk node (Rust)<br/>edge · iroh<br/>blobs · gossip"]:2
+  runtimes["Runtimes (GraalJS)<br/>Paper · Minestom<br/>Velocity · Fabric"]:2
+  host["Host agent<br/>isolation classes"] rollout["Rollout<br/>canary · rollback"]
+  t0["0 · Primitives"]:6
+  key["Key"] connection["Connection"] domain["Domain"] capability["Capability"] edge["Edge"] bundle["Bundle"]
+  classDef title fill:#35efd0,stroke:#35efd0,color:#0b1b19,font-weight:bold
+  class t4,t3,t2,t1,t0 title
+```
+
+Only the edge's handshake reader, the runtimes and the platform packages know Minecraft, and Minecraft is where we start, not a limit. Another game is another reader, runtime and platform package on the same layers. Everything also shows up in OpenTelemetry, in your own collector: one trace per player session, every round linked to its players, and bytes counted per domain.
 
 ## An architecture you can run
 

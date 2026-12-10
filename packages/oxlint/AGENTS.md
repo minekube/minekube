@@ -8,7 +8,7 @@ Lint rules for bundles: Java.type at top level, no package objects.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/sdk/oxlint`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Core (`core`) (`packages/minekube`). Anything else is a change to the graph first.
 - **Used by:** nothing.
-- **Serves:** Strict checks (`strictChecks`).
+- **Serves:** Coding agents build it (`codingAgents`), Strict checks (`strictChecks`).
 - **Status:** buildable now.
 
 ## Decisions
