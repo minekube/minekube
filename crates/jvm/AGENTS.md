@@ -12,11 +12,20 @@ A game server's own iroh endpoint and key, loaded into its JVM as a native libra
 
 ## Decisions
 
+- How do programs talk to their mk node, and in which format do RPC groups travel? (`nodeProtocol`): JSON-RPC 2.0, one message per line, on every link: a program and its node over a Unix socket ($MINEKUBE_HOME/node.sock, 0600; a program registers by name and the node keeps its key), program and program over iroh streams, and the JVM connector through one FFM function pair, while player bytes keep their raw path; the contract is the RpcGroup, OpenRpc.fromRpcGroup describes it as OpenRPC and Rust's types are generated from that; Effect's extensions carry stream chunks, interrupts and pings, strict mode serves plain JSON-RPC peers; a stream to a remote group is its own socket connection opened by connect(domain, alpn), then bytes, as HTTP CONNECT.
 - How do two machines connect? (`iroh`): iroh: keys as addresses, QUIC, hole punching, relays as fallback.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 
+## Findings
+
+- postcard's wire format is stable since 1.0, positional and not self-describing: fields carry no names, so adding or reordering one breaks older peers. (https://postcard.jamesmunns.com/wire-format, 2026-12-10)
+- irpc defines a protocol as Rust enums, passes messages in process through channels without serializing, and between processes as postcard over QUIC; iroh-blobs and iroh-gossip expose their APIs with it. (https://github.com/n0-computer/irpc, 2026-12-10)
+- The old connector binds its Rust C ABI through FFM (final since Java 22): a critical downcall per packet, upcalls for sessions and data; it stopped three times with 50 players over a real relay without crashing, and needs --enable-native-access to run without a warning. (read in old tree, docs/connector.md and runtimes/core Native.kt, 2026-12-10)
+- Effect RPC serializes as JSON, NDJSON, SchemaBinary or JSON-RPC 2.0: with Effect's extensions for stream chunks, interrupts and pings, or strict for plain JSON-RPC peers without streams; OpenRpc.fromRpcGroup describes a group as an OpenRPC 1.3.2 document; HttpApi has no WebSockets. (read in effect 4.2.1, rpc/ and http-api/, 2026-12-09)
+
 ## Possibilities
 
+- Effect speaks irpc: With an Effect binding for irpc, Effect programs call iroh-blobs' and iroh-gossip's own APIs directly, without the node wrapping them; our own contracts stay JSON-RPC. Waits for: An Effect binding for irpc and postcard.
 - Share a dev server by iroh ticket: A developer hands someone a ticket and they join the dev server directly, no domain needed.
 - Browsers speak iroh: The relay-only WASM build of iroh lets a dashboard or web client reach nodes directly. Waits for: The build on npm.
 

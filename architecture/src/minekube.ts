@@ -723,6 +723,21 @@ export const minekube = Architecture.make({
       source: "user 2026-12-09",
     },
 
+    nodeProtocol: {
+      _tag: "Decision",
+      question: "How do programs talk to their mk node, and in which format do RPC groups travel?",
+      options: {
+        jsonRpc: { title: "JSON-RPC 2.0, one message per line, on every link: a program and its node over a Unix socket ($MINEKUBE_HOME/node.sock, 0600; a program registers by name and the node keeps its key), program and program over iroh streams, and the JVM connector through one FFM function pair, while player bytes keep their raw path; the contract is the RpcGroup, OpenRpc.fromRpcGroup describes it as OpenRPC and Rust's types are generated from that; Effect's extensions carry stream chunks, interrupts and pings, strict mode serves plain JSON-RPC peers; a stream to a remote group is its own socket connection opened by connect(domain, alpn), then bytes, as HTTP CONNECT." },
+        httpLocal: { title: "HTTP over a Unix socket, as Tailscale's LocalAPI and Docker", tradeoff: "HttpApi has no WebSockets, so streams by SSE; a second contract style beside the RpcGroup." },
+        grpc: { title: "gRPC over a Unix socket, as containerd", tradeoff: "The contract in Protobuf, not the RpcGroup; Effect has no gRPC client." },
+        irpc: { title: "irpc, as iroh-blobs and iroh-gossip expose their APIs", tradeoff: "Contracts as Rust enums, not the RpcGroup; postcard is positional, so a new field breaks every older peer; readable only with the types; even with an Effect binding these remain." },
+        effectNdjson: { title: "Effect's own NDJSON framing", tradeoff: "Undocumented; Rust would rebuild a format only Effect speaks." },
+      },
+      selected: { option: "jsonRpc", why: "Standards at every level (JSON-RPC 2.0 as LSP and MCP, OpenRPC as its description, Unix sockets as Tailscale and Docker), one contract that breaks the Rust build as it breaks the TypeScript one, one format on every link, readable by hand; irpc's speed is not needed on links that carry control only.", settled: true },
+      revisitWhen: "The check at the start of slice 1 fails: layerNdJsonRpc over a Unix socket in Bun with a stream and an interrupt, a Rust server speaking Effect's extensions, typify on a real group's OpenRPC.",
+      source: "user 2026-12-10",
+    },
+
     // Decisions still open.
     playerFreedom: {
       _tag: "Decision",
@@ -784,6 +799,9 @@ export const minekube = Architecture.make({
     },
 
     // Findings: facts the architecture rests on.
+    postcardPositional: { _tag: "Finding", claim: "postcard's wire format is stable since 1.0, positional and not self-describing: fields carry no names, so adding or reordering one breaks older peers.", evidence: { _tag: "Documented", url: "https://postcard.jamesmunns.com/wire-format" }, date: "2026-12-10" },
+    irpcModel: { _tag: "Finding", claim: "irpc defines a protocol as Rust enums, passes messages in process through channels without serializing, and between processes as postcard over QUIC; iroh-blobs and iroh-gossip expose their APIs with it.", evidence: { _tag: "Documented", url: "https://github.com/n0-computer/irpc" }, date: "2026-12-10" },
+    connectorFfm: { _tag: "Finding", claim: "The old connector binds its Rust C ABI through FFM (final since Java 22): a critical downcall per packet, upcalls for sessions and data; it stopped three times with 50 players over a real relay without crashing, and needs --enable-native-access to run without a warning.", evidence: { _tag: "Read", where: "old tree, docs/connector.md and runtimes/core Native.kt" }, date: "2026-12-10" },
     cookieLimit: { _tag: "Finding", claim: "A transfer cookie holds at most 5120 bytes of payload.", evidence: { _tag: "Read", where: "Paper 26.3, ClientboundStoreCookiePacket.MAX_PAYLOAD_SIZE" }, date: "2026-12-09" },
     biscuitSpike: { _tag: "Finding", claim: "Biscuit verifies four blocks in 0.2 ms in Rust, 0.5 ms in Bun and 0.55 ms in workerd; Rust, WASM and Java tokens interoperate; the WASM is 827 KB gzip and must be instantiated by hand; a sealed transfer cookie is 1.6 to 2 KB; GraalWasm needs 1.3 s and up to 2.4 GB, biscuit-java is alpha.", evidence: { _tag: "Measured", report: "architecture/evidence/2026-12-10-biscuit.md" }, date: "2026-12-10" },
     irohKeyIsBiscuitKey: { _tag: "Finding", claim: "An iroh secret key is an Ed25519 Biscuit key: both give the same public key.", evidence: { _tag: "Measured", report: "architecture/evidence/2026-12-10-biscuit.md" }, date: "2026-12-10" },
@@ -810,6 +828,7 @@ export const minekube = Architecture.make({
     alchemyConfigOnly: { _tag: "Finding", claim: "Alchemy v2 beta.88 misses a change of configuration alone: Worker env read from Effect Config in init does not show in the plan; declared as props it does.", evidence: { _tag: "Documented", url: "https://github.com/alchemy-run/alchemy/issues/1850" }, date: "2026-12-09" },
 
     // Possibilities: what the architecture opens without planning it.
+    effectIrpc: { _tag: "Possibility", title: "Effect speaks irpc", story: "With an Effect binding for irpc, Effect programs call iroh-blobs' and iroh-gossip's own APIs directly, without the node wrapping them; our own contracts stay JSON-RPC.", waitsFor: "An Effect binding for irpc and postcard." },
     ociApi: { _tag: "Possibility", title: "OCI Distribution API on storage", story: "storage keeps a sha256 beside each BLAKE3 hash, a release is a manifest, a domain's latest a tag, signatures referrers and the capability the bearer token: oras pushes from CI and companies mirror bundles into their registries as further providers." },
     serverPlayerBundles: { _tag: "Possibility", title: "A player's bundles on a domain's server", story: "A domain offers a narrow contract and runs a player's own bundle for that player alone, as browsers give extensions an API.", waitsFor: "Sandbox and rights built, and domains asking for it." },
     scopedRights: { _tag: "Possibility", title: "Rights with a scope", story: "A right names what it reaches, as Deno's --allow-net=host: players.message=friends; added on top of named rights, no rebuild." },
@@ -912,6 +931,7 @@ export const minekube = Architecture.make({
   },
 
   governs: {
+    nodeProtocol: ["node", "rpcIroh", "jvmConnector", "rustCore"],
     useEffect: ["everythingIsEffectCode", "core", "capabilities", "release", "rpcIroh", "subdomains", "iam", "hosting", "parties", "presence", "storage", "cli", "hostAgent", "lint"],
     useBun: ["cli", "hostAgent"],
     nativeApi: ["nativePlatformApi", "platformPaper", "platformMinestom", "platformVelocity", "platformClient", "platformTypes", "typeGenerator"],
@@ -963,6 +983,9 @@ export const minekube = Architecture.make({
   conflicts: [
   ],
   supports: {
+    postcardPositional: ["nodeProtocol"],
+    irpcModel: ["nodeProtocol"],
+    connectorFfm: ["nodeProtocol", "jvmConnector"],
     cookieLimit: ["transfer", "statementFormat"],
     biscuitSpike: ["statementFormat", "capabilities", "transfer"],
     irohKeyIsBiscuitKey: ["statementFormat", "transfer"],
@@ -983,12 +1006,13 @@ export const minekube = Architecture.make({
     uiNotInWorker: ["effectWorkers", "effectUi"],
     eventToMessageSync: ["effectUi", "platformPaper"],
     effectUiUnstable: ["effectUi", "uiRpc"],
-    effectRpcFormats: ["rpcInsideHttpOutside", "node"],
+    effectRpcFormats: ["rpcInsideHttpOutside", "node", "nodeProtocol"],
     doHibernation: ["durableState", "rpcInsideHttpOutside"],
     verifyBounded: ["durableState", "durableStore"],
     alchemyConfigOnly: ["alchemy", "alchemyConfig"],
   },
   enabledBy: {
+    effectIrpc: ["nodeProtocol", "blobs"],
     ociApi: ["blobsAndGossip", "storage", "bundle", "release"],
     serverPlayerBundles: ["playerBundlesWhere", "permissions", "transfer"],
     scopedRights: ["rightsGranularity", "permissions"],
