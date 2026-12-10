@@ -79,8 +79,8 @@ flowchart LR
 
 Security is not a layer on top. It follows from how the parts are built.
 
-- **Keys, not passwords.** Every server, host, edge, service and developer has its own Ed25519 key, made where it is used and never sent anywhere. There are no shared secrets (a proxy proves itself with a capability, not Velocity's forwarding secret) and no long-lived tokens.
-- **Capabilities, not accounts.** Permission is a signed token: your domain's key grants exactly what it means to, anyone can narrow it further offline, and anyone can check it without asking a server. Working tokens live for minutes and are bound to the key that holds them.
+- **Keys, not passwords.** Every server, host, edge, service and developer has its own Ed25519 key, made where it is used and never sent anywhere. There are no shared secrets (a proxy proves itself with a capability, not Velocity's forwarding secret) and no static tokens.
+- **Capabilities, not accounts.** Permission is a signed token: your domain's key grants exactly what it means to, anyone can narrow it further offline, and anyone can check it without asking a server. Working tokens live for minutes and are bound to the key that holds them; longer delegations can be taken back at any time.
 - **Encrypted on every hop.** In online mode, Minecraft's own encryption runs from the player's client to your server, and edges only pass it through. Between edge and server every byte travels in iroh's QUIC, encrypted and authenticated by keys. Calls between services are TLS to the service itself, with every request signed (RFC 9421).
 - **Boundaries that hold whatever the code does.** Bundles you did not choose yourself run sandboxed, with only the methods their permissions allow and a watchdog over their time. Instances run in the isolation class their host picks, from a container to a microVM.
 - **Private by default.** Edges never see what players type. Telemetry goes to your own collector, never to Minekube, and it records a client's network, never its full address.
@@ -93,7 +93,7 @@ Security is not a layer on top. It follows from how the parts are built.
 | a host is compromised | your domain takes its delegation back with a signed block list |
 | a bundle you subscribed to wants more | it gets nothing until you agree to the new permissions |
 | a release is broken | it runs on one server first and rolls back on errors, blocked until the next |
-| someone floods an edge | limits per address and per domain stop it, set by whoever runs that edge |
+| someone floods an edge | limits per address and per domain hold it back, set by whoever runs that edge |
 
 ## Start small, outgrow us
 
