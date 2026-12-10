@@ -10,7 +10,7 @@ Identity and access: who you are (a Minecraft login, an outside OIDC identity) a
 - **Used by:** Hub (`hub`), Dashboard (`dashboard`), mk (`cli`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), How is a service's durable state written: IAM, parties, subdomains, hosting? (`durableState`), How is the tree laid out, and what is a package? (`treeLayout`), How is trust expressed inside the system? (`statementsInside`), How do services talk, to each other and to the world? (`rpcInsideHttpOutside`).
-- **Status:** waits on Which token format carries a capability? (`statementFormat`).
+- **Status:** buildable now.
 
 ## Modules
 

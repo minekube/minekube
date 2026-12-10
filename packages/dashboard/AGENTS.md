@@ -10,5 +10,5 @@ The web tools: an Effect UI app.
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on Which token format carries a capability? (`statementFormat`).
+- **Status:** buildable now.
 <!-- /brief -->

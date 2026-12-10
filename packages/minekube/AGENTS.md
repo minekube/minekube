@@ -16,7 +16,7 @@ What every runtime gives a bundle: Bundle, Mount, Jvm.attempt, Recording, Story 
 
 - `Presence.ts`: Presence (`presence`). Who is where and what is joinable: a Schema and a gossip topic per domain; servers publish, anyone subscribes. No service.
 - `RpcIroh.ts`: RPC over iroh (`rpcIroh`). RpcClient and RpcServer protocols over an iroh connection with an ALPN per group: in GraalJS through the JVM connector, on Bun through the machine's node.
-- `Capability.ts`: Capabilities (`capabilities`). Issue, narrow and verify capabilities offline, in TypeScript.
+- `Capability.ts`: Capabilities (`capabilities`). Issue, narrow and verify capabilities offline in TypeScript, on Bun and Workers, through biscuit-wasm instantiated by hand; a JVM asks its mk node instead.
 - `Release.ts`: Releases (`release`). A release says a domain runs hash H, signed, and names the release before it: a chain, as git's. History is the chain in blobs; a rollback is a new release of an old hash. It names its providers: iroh keys or HTTPS URLs, as the BLAKE3 hash checks the bytes from anywhere.
-- `Transfer.ts`: Transfer (`transfer`). The cookie a transfer carries: a capability naming the player, where they came from, the way back, and room for the hashes of the player's own bundles, built and checked without a platform; a game stores it and transfers through its platform's own API.
+- `Transfer.ts`: Transfer (`transfer`). The cookie a transfer carries: a sealed capability whose third-party block, signed by the origin server's key through its mk node, names the player (checked against their login), where they came from, the way back, and the hashes of the player's own bundles, built and checked without a platform; a game stores it and transfers through its platform's own API.
 <!-- /brief -->

@@ -10,5 +10,5 @@ Minestom's native API for games.
 - **Used by:** Hub (`hub`).
 - **Serves:** Minestom games (`minestomGames`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How do games reach their platform? (`nativeApi`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on Which token format carries a capability? (`statementFormat`).
+- **Status:** buildable now.
 <!-- /brief -->

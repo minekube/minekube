@@ -10,5 +10,5 @@ Each domain's tracker and anchor: keeps blobs available (pinning) while those wh
 - **Used by:** Dashboard (`dashboard`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Deploy (`deploy`), Live view and recordings (`liveView`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How is our TypeScript written? (`useEffect`), How is the tree laid out, and what is a package? (`treeLayout`), How do services talk, to each other and to the world? (`rpcInsideHttpOutside`), How do bundles travel and presence spread? (`blobsAndGossip`).
-- **Status:** waits on Which token format carries a capability? (`statementFormat`).
+- **Status:** buildable now.
 <!-- /brief -->

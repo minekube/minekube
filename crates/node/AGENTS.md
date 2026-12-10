@@ -9,6 +9,6 @@ One Rust binary per machine is its only way in: the data path (edge, relay, doma
 - **Used by:** Host agent (`hostAgent`), mk (`cli`), Minekube's stack (`minekubeDeployment`), Storage (`storage`).
 - **Serves:** Join by name (`joinByName`), Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Live view and recordings (`liveView`), Self-host the stack (`selfHost`), Federation (`federation`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Governed by:** How do two machines connect? (`iroh`), How is the tree laid out, and what is a package? (`treeLayout`), How does the non-game part of the stack ship? (`oneBinary`), How does an edge that serves any domain resist abuse? (`edgeAbuse`), Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`).
-- **Status:** waits on Which token format carries a capability? (`statementFormat`).
+- **Status:** buildable now.
 <!-- /brief -->
 Notes for this folder, by hand.

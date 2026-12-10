@@ -10,5 +10,5 @@ Velocity's native API for proxy bundles.
 - **Used by:** Examples (`examples`), Entry (`entry`).
 - **Serves:** Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Governed by:** How do games reach their platform? (`nativeApi`), How is the tree laid out, and what is a package? (`treeLayout`).
-- **Status:** waits on Which token format carries a capability? (`statementFormat`).
+- **Status:** buildable now.
 <!-- /brief -->

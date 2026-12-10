@@ -9,7 +9,7 @@ Minekube's own instance (api.minekube.com, play.g.minekube.net, the hub), declar
 - **Used by:** nothing.
 - **Serves:** Minekube as a service (`minekubeService`).
 - **Governed by:** How does a project declare what it runs? (`alchemyConfig`), Whose game servers does Minekube run? (`noUserServers`), Where does Minekube's own deployment live? (`ownArea`), How is the tree laid out, and what is a package? (`treeLayout`), Is the Minekube API needed for things to run? (`apiOptional`).
-- **Status:** waits on Which token format carries a capability? (`statementFormat`).
+- **Status:** buildable now.
 
 ## Modules
 
