@@ -66,7 +66,7 @@ export const minekube = Architecture.make({
     smallStableCore: {
       _tag: "Principle",
       title: "A small, stable core at the operator",
-      statement: "On someone else's servers only the connector and the runtime run; what we roll out runs on our endpoints, not in the operator's process.",
+      statement: "On someone else's servers run only the connector, the runtime and the bundles their operator chose, each with the rights they granted; what we operate runs on our endpoints, not in the operator's process.",
       source: "philosophy 10",
     },
     openSelfHostable: {
@@ -328,7 +328,7 @@ export const minekube = Architecture.make({
     returnTrip: { _tag: "Feature", title: "Return", story: "A player sent elsewhere can come back where they were." },
     playerBundles: { _tag: "Feature", title: "Player bundles", story: "A player's own tools (a party HUD, a friends list, cosmetics) travel with them: in their client, or on a domain's server where its door admits them, scoped to that player." },
     joinable: { _tag: "Feature", title: "Joinable", story: "A hub shows which friends and games are joinable now, across networks." },
-    serviceBundles: { _tag: "Feature", title: "Features as subscriptions", story: "An operator subscribes to a service's channel and its bundle comes to their servers, updated, with the rights they granted." },
+    serviceBundles: { _tag: "Feature", title: "Features as subscriptions", story: "An operator subscribes to a service's domain and its bundle comes to their servers, updated, with the rights they granted; more rights wait for them to agree." },
     isolation: { _tag: "Feature", title: "Isolated bundles", story: "A foreign bundle does only what its rights allow." },
     offTick: { _tag: "Feature", title: "Heavy work off the tick", story: "Matchmaking, AI or search run beside the server thread, by a Command." },
     liveView: { _tag: "Feature", title: "Live view and recordings", story: "Anyone watches a world in the browser, live or recorded." },
@@ -559,15 +559,17 @@ export const minekube = Architecture.make({
       revisitWhen: "If n0 ships blobs and gossip in @number0/iroh, an Effect program could speak iroh in its own process; nothing waits on it.",
       source: "user 2026-12-09",
     },
-    serviceChannels: {
+    subscriptions: {
       _tag: "Decision",
       question: "How does a third-party feature reach a server?",
       options: {
-        channels: { title: "Subscribing to a service's signed channel is trusting it: updates flow within the granted rights; more rights need confirming; canary and rollback." },
-        byHand: { title: "Each operator installs and updates bundles by hand", tradeoff: "Most never update." },
+        follow: { title: "A subscription is a line in the operator's own release: a domain to follow (a track is a subdomain), or a hash to pin, and a capability from the operator's domain limiting kind and permissions; rollout follows that domain's releases, holds one that asks more permissions than granted until the operator agrees, tries it on one server and rolls back on errors; unsubscribing drops the line and blocks the capability." },
+        byHand: { title: "Each operator installs and updates bundles by hand, as plugins today", tradeoff: "Most never update; rights are not limited." },
+        perUpdate: { title: "Each update proposed and confirmed, as Dependabot", tradeoff: "Proposals go stale; as a setting of a subscription it is already in follow." },
       },
-      selected: { option: "channels", why: "Features stay up to date the way browser extensions do.", settled: false },
-      source: "user idea 2026-12-09",
+      selected: { option: "follow", why: "Browser extensions' model on what exists: a channel is a domain, a subscription a capability, an update a release; the release chain and two sources (gossip and the storage anchor) cover TUF's rollback and freeze threats, the capability its signing.", settled: true },
+      revisitWhen: "Following a foreign domain without confirming each update waits until permissions enforces rights.",
+      source: "user 2026-12-10",
     },
     sandboxLevels: {
       _tag: "Decision",
@@ -845,7 +847,7 @@ export const minekube = Architecture.make({
     networkIsDomain: ["entry", "subdomains"],
     apiOptional: ["minekubeDeployment", "subdomains"],
     oneBinary: ["node", "hostAgent"],
-    serviceChannels: ["rollout"],
+    subscriptions: ["rollout", "release"],
     sandboxLevels: ["permissions"],
     effectWorkers: ["workerPlatform"],
     rpcInsideHttpOutside: ["rpcIroh", "iam", "hosting", "subdomains", "parties", "storage"],
@@ -872,6 +874,5 @@ export const minekube = Architecture.make({
   },
 
   conflicts: [
-    { decision: "serviceChannels", option: "channels", against: "smallStableCore", because: "A subscribed service's bundle runs in the operator's process, updated by the service." },
   ],
 });
