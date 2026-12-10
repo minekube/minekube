@@ -123,7 +123,7 @@ export const minekube = Architecture.make({
     connection: { _tag: "Primitive", title: "Connection", what: "An iroh connection: QUIC, hole punching, a relay as fallback. A protocol is an ALPN name." },
     domain: { _tag: "Primitive", title: "Domain", what: "A DNS name and everything under it (or a bare key, through pkarr). It resolves to its root key, which delegates to servers, bundles and roles: arena.example.net is a domain, lobby.arena.example.net is in it." },
     capability: { _tag: "Primitive", title: "Capability", what: "A signed token: a key grants another key what it may do in a domain, until when; whoever holds it can narrow it, and it is checked offline against the domain's root key. Who calls is not in it: the iroh connection proves that." },
-    edge: { _tag: "Primitive", title: "Edge", what: "Takes a TCP connection, reads the name it asks for (a Minecraft handshake's hostname, or a TLS ClientHello's SNI), resolves it to a key and forwards the bytes unread over an iroh stream. Reading the Minecraft handshake is the only Minecraft-specific part." },
+    edge: { _tag: "Primitive", title: "Edge", what: "Takes a TCP connection, reads the name it asks for (a Minecraft handshake's hostname, or a TLS ClientHello's SNI), resolves it to a key and forwards the bytes unread over an iroh stream. Reading the Minecraft handshake is the only Minecraft-specific part. Which edge a player reaches is DNS's: a domain's record names its edge domain, Minekube's or anyone's own, so traffic goes straight to the edge its owner chose; an edge never moves a player, a server does, by a transfer to a hostname that DNS resolves again." },
     bundle: { _tag: "Primitive", title: "Bundle", what: "Code is its content hash, written as a digest (blake3:<hex>), the address iroh-blobs fetches it by. Running a domain means a release: domain X runs hash Y." },
 
     // Layer 1: runtimes and mechanism, where code runs.
@@ -983,6 +983,7 @@ export const minekube = Architecture.make({
     irohNoAuthorization: { _tag: "Finding", claim: "iroh has no authorization model: tickets hold addresses, the after_handshake hook and AccessLimit allow or deny an EndpointId, iroh-services revokes only by short lifetimes.", evidence: { _tag: "Read", where: "iroh-util access_limit.rs, iroh-services caps.rs" }, date: "2026-12-09" },
     keyFitsLabel: { _tag: "Finding", claim: "A z32 key is 52 characters and a DNS label may have 63, so a key is the first label of a CNAME or SRV target.", evidence: { _tag: "Documented", url: "https://www.rfc-editor.org/rfc/rfc1035" }, date: "2026-12-09" },
     atprotoHandles: { _tag: "Finding", claim: "atproto binds a handle to an identity by a _atproto TXT record or /.well-known, checked back from the identity: a standard for name to key without DNSSEC.", evidence: { _tag: "Documented", url: "https://atproto.com/specs/handle" }, date: "2026-12-09" },
+    transferAfterLogin: { _tag: "Finding", claim: "Minecraft's Transfer packet exists only in the configuration and play states, after login, so an edge that only forwards cannot send one; a transfer names a host and port, which the client resolves and dials anew.", evidence: { _tag: "Documented", url: "https://minecraft.wiki/w/Java_Edition_protocol/Packets" }, date: "2026-12-10" },
     encryptedAfterLogin: { _tag: "Finding", claim: "After login a Minecraft connection is encrypted between the client and the server that logged it in, so a forwarder cannot move the player.", evidence: { _tag: "Documented", url: "https://minecraft.wiki/w/Java_Edition_protocol/Encryption" }, date: "2026-12-09" },
     workersNoUdp: { _tag: "Finding", claim: "Workers open TCP sockets but no UDP, so they cannot speak iroh; a browser reaches iroh only through a relay.", evidence: { _tag: "Documented", url: "https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/" }, date: "2026-12-09" },
     graalVm2505: { _tag: "Finding", claim: "The runtimes run on Oracle GraalVM 25.0.5; GraalVM Community gets isolates and sandbox limits only from 25.1.", evidence: { _tag: "Read", where: "mise.toml and the runtimes' Dockerfiles" }, date: "2026-12-09" },
@@ -1199,6 +1200,7 @@ export const minekube = Architecture.make({
   conflicts: [
   ],
   supports: {
+    transferAfterLogin: ["edgeTerminates", "domainKeys", "routerProtocol"],
     paperclipPatches: ["instancePrograms"],
     paperBootstrapRegistries: ["serverAsCode", "runtimeCore"],
     runscOci: ["instanceBoundary", "hostAgent"],

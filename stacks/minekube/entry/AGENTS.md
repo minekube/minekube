@@ -20,6 +20,7 @@ Our domains' entry program, which a domain needs only to route or to hold player
 
 ## Findings
 
+- Minecraft's Transfer packet exists only in the configuration and play states, after login, so an edge that only forwards cannot send one; a transfer names a host and port, which the client resolves and dials anew. (https://minecraft.wiki/w/Java_Edition_protocol/Packets, 2026-12-10)
 - After login a Minecraft connection is encrypted between the client and the server that logged it in, so a forwarder cannot move the player. (https://minecraft.wiki/w/Java_Edition_protocol/Encryption, 2026-12-09)
 
 ## Layout

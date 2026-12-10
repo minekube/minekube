@@ -23,6 +23,7 @@ Hands out names in a zone its operator owns (arena.g.minekube.net): writes the C
 
 ## Findings
 
+- Minecraft's Transfer packet exists only in the configuration and play states, after login, so an edge that only forwards cannot send one; a transfer names a host and port, which the client resolves and dials anew. (https://minecraft.wiki/w/Java_Edition_protocol/Packets, 2026-12-10)
 - n0's iroh-proxy-utils (0.3.0, work in progress) carries one HTTP/1.1 connection per iroh stream under ALPN iroh-http-proxy/1, as a CONNECT tunnel or an absolute-form request; n0 publishes nothing for HTTP/3 over iroh, the community's iroh-h3 (0.4.0) does. (https://github.com/n0-computer/iroh-proxy-utils, 2026-12-10)
 - Bun's fetch over a Unix socket keeps the URL's host as Host, so a server on the socket can route by it. (tested, `architecture/evidence/BunUnixSocket.test.ts` "fetch over a Unix socket keeps the URL's host as Host", 2026-12-10)
 - Bun's WebSocket over ws+unix sends Host: localhost, so a domain has to travel another way. (tested, `architecture/evidence/BunUnixSocket.test.ts` "WebSocket over ws+unix sends Host: localhost", 2026-12-10)

@@ -19,6 +19,7 @@ What node, the JVM connector and TypeScript share: the edge's wire protocol (the
 
 ## Findings
 
+- Minecraft's Transfer packet exists only in the configuration and play states, after login, so an edge that only forwards cannot send one; a transfer names a host and port, which the client resolves and dials anew. (https://minecraft.wiki/w/Java_Edition_protocol/Packets, 2026-12-10)
 - Bun's fetch over a Unix socket keeps the URL's host as Host, so a server on the socket can route by it. (tested, `architecture/evidence/BunUnixSocket.test.ts` "fetch over a Unix socket keeps the URL's host as Host", 2026-12-10)
 - postcard's wire format is stable since 1.0, positional and not self-describing: fields carry no names, so adding or reordering one breaks older peers. (https://postcard.jamesmunns.com/wire-format, 2026-12-10)
 - irpc defines a protocol as Rust enums, passes messages in process through channels without serializing, and between processes as postcard over QUIC; iroh-blobs and iroh-gossip expose their APIs with it. (https://github.com/n0-computer/irpc, 2026-12-10)
