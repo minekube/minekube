@@ -7,7 +7,7 @@ One Rust binary per machine is its only way in: the data path (edge, relay, doma
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/platform/relay`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Key (`key`) (a primitive), Connection (`connection`) (a primitive), Domain (`domain`) (a primitive), Edge (`edge`) (a primitive), Bundle (`bundle`) (a primitive), Rust core (`rustCore`) (`crates/minekube`), iroh-blobs (`blobs`) (the package `iroh-blobs`), iroh-gossip (`gossip`) (the package `iroh-gossip`). Anything else is a change to the graph first.
 - **Used by:** Host agent (`hostAgent`), mk (`cli`), Minekube's stack (`minekubeDeployment`), Storage (`storage`).
-- **Serves:** Join by name (`joinByName`), Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Live view and recordings (`liveView`), Self-host the stack (`selfHost`), Federation (`federation`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
+- **Serves:** Join by domain (`joinByDomain`), Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Live view and recordings (`liveView`), Self-host the stack (`selfHost`), Federation (`federation`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Status:** buildable now.
 
 ## Decisions

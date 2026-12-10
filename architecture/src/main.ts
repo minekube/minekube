@@ -97,7 +97,13 @@ const program = Effect.gen(function* () {
     const blocks = Array.filter(minekube.entries, ({ node }) => node._tag === "Block").length;
     yield* Console.log(`Built: ${tree.built.size} of ${blocks} blocks; accepted: ${tree.accepted.size} of ${Record.size(Record.filter(minekube.nodes, (node) => node._tag === "Feature"))} features`);
     yield* Console.log(Option.match(target, { onNone: () => `\nNext (${steps.length}):`, onSome: (id) => `\nNext for ${id} (${steps.length}):` }));
-    for (const { kind, id, title, unblocks } of steps) yield* Console.log(`  ${String.padEnd(6)(kind)} ${id}: ${title}${unblocks > 0 ? `, unblocks ${unblocks}` : ""}`);
+    for (const { kind, id, title, unblocks } of steps) {
+      const old = Array.findFirst(minekube.entries, (entry) => entry.id === id).pipe(
+        Option.flatMap(({ node }) => (kind === "accept" && node._tag === "Feature" ? Option.fromNullishOr(node.formerly) : Option.none())),
+      );
+      const formerly = Option.match(old, { onNone: () => "", onSome: (paths) => `, from ${Array.join(paths, ", ")}` });
+      yield* Console.log(`  ${String.padEnd(6)(kind)} ${id}: ${title}${unblocks > 0 ? `, unblocks ${unblocks}` : ""}${formerly}`);
+    }
     return;
   }
   if (Array.contains(process.argv, "--scaffold")) {

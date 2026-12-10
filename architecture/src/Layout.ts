@@ -94,6 +94,7 @@ export const violations: {
     const { folders, name, stem } = split(path);
     if (folders.length === 0 || String.startsWith(".")(path)) return [];
     const broken = (detail: string): ReadonlyArray<Violation> => [{ law: "layout", subject: path, detail }];
+    if (/network/iu.test(path)) return broken("a domain, not a network (the principle networksAreDomains)");
     const badFolder = Array.findFirst(folders, (part) => !folder.test(part) && !String.startsWith(".")(part));
     if (Option.isSome(badFolder)) return broken(`the folder ${badFolder.value} is lowercase, as Effect's are`);
     if (folders[0] === roots.acceptance) {

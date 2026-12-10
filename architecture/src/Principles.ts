@@ -1,7 +1,7 @@
 /**
  * Every principle of `minekube`: the ones a graph can check as laws, the rest marked for review.
  */
-import { Array, Option } from "effect";
+import { Array, Option, Record } from "effect";
 import { closure, layerOf } from "./Architecture.ts";
 import type { Law, PrincipleLaws } from "./Laws.ts";
 import type { minekube } from "./Minekube.ts";
@@ -77,6 +77,18 @@ const workersStayPossible: Law = {
     ),
 };
 
+const networksAreDomains: Law = {
+  name: "networksAreDomains",
+  says: "No block, primitive, feature, possibility or option is named for a network, or for a name where a domain is meant.",
+  violations: (architecture) =>
+    Array.flatMap(architecture.entries, ({ id, node }) => {
+      const named = node._tag === "Block" || node._tag === "Primitive" || node._tag === "Feature" || node._tag === "Possibility";
+      const options = node._tag === "Decision" ? Array.map(Record.keys(node.options), (option) => ({ name: option, subject: `${id}.${option}` })) : [];
+      const names = [...(named ? [{ name: id, subject: id }] : []), ...options];
+      return Array.map(Array.filter(names, ({ name }) => /network|byName/iu.test(name)), ({ subject }) => ({ law: "networksAreDomains", subject, detail: "a domain, not a network or a name" }));
+    }),
+};
+
 export const principleLaws: PrincipleLaws<typeof minekube.nodes> = {
   primitivesNotPolicy,
   nativePlatformApi: "review",
@@ -88,7 +100,7 @@ export const principleLaws: PrincipleLaws<typeof minekube.nodes> = {
   noFeatureCodeOnJvm,
   smallStableCore: "review",
   openSelfHostable,
-  networksAreDomains: "review",
+  networksAreDomains,
   deleteSuperseded: "review",
   standardsFirst: "review",
   rustWhereFast: "review",

@@ -346,7 +346,7 @@ export const minekube = Architecture.make({
     examples: { _tag: "Block", layer: 4, title: "Examples", what: "Games and backends to copy.", runs: ["graaljs", "workers"], origin: { _tag: "Old", change: "keep", paths: ["examples"] }, at: ["examples"] },
 
     // Features.
-    joinByName: { _tag: "Feature", title: "Join by name", story: "A player types arena.example.net into a vanilla client and lands in the game, through any edge.", core: true },
+    joinByDomain: { _tag: "Feature", title: "Join by domain", story: "A player types arena.example.net into a vanilla client and lands in the game, through any edge.", core: true, formerly: ["apps/runtimes/minestom/test/client.e2e.ts", "examples/lobby/lobby.e2e.ts"] },
     paperGames: { _tag: "Feature", title: "Paper games", story: "A developer writes a game against Paper's own API." },
     minestomGames: { _tag: "Feature", title: "Minestom games", story: "A developer writes a game against Minestom's own API." },
     proxyBundles: { _tag: "Feature", title: "Proxy bundles", story: "A developer routes players with code on Velocity." },
@@ -356,7 +356,7 @@ export const minekube = Architecture.make({
     hotReload: { _tag: "Feature", title: "Hot reload", story: "Saving swaps the game while players stay connected." },
     storyTests: { _tag: "Feature", title: "Tests without a server", story: "A game's rules run in Bun, with a scripted clock." },
     devLive: { _tag: "Feature", title: "Live from the laptop", story: "A dev server on a laptop is joinable by anyone, through the live hub, with no deploy." },
-    deploy: { _tag: "Feature", title: "Deploy", story: "A developer points a name at a new bundle and can roll back.", operator: true },
+    deploy: { _tag: "Feature", title: "Deploy", story: "A developer points a domain at a new bundle and can roll back.", operator: true },
     ownHosting: { _tag: "Feature", title: "Hosting on one's own", story: "An operator runs servers always on, on their own machine or cluster.", operator: true },
     freeHosting: { _tag: "Feature", title: "A free allowance", story: "A host operator, if they wish, gives networks a free allowance by their own rules." },
     access: { _tag: "Feature", title: "Access", story: "An owner says who may join and who may deploy, with teams if they want.", operator: true },
@@ -371,7 +371,7 @@ export const minekube = Architecture.make({
     offTick: { _tag: "Feature", title: "Heavy work off the tick", story: "Matchmaking, AI or search run beside the server thread, by a Command." },
     liveView: { _tag: "Feature", title: "Live view and recordings", story: "Anyone watches a world in the browser, live or recorded." },
     selfHost: { _tag: "Feature", title: "Self-host the stack", story: "Anyone runs the whole stack and stays connected to everyone else.", operator: true },
-    federation: { _tag: "Feature", title: "Federation", story: "Deployments that never met reach each other by name and key, with no central API." },
+    federation: { _tag: "Feature", title: "Federation", story: "Deployments that never met reach each other by domain, with no central API." },
     hubFeature: { _tag: "Feature", title: "Hub", story: "Players start in a hub that shows them games and friends." },
     dashboardFeature: { _tag: "Feature", title: "Dashboard", story: "Operators and developers see their names, hosts and games in the browser." },
     minekubeService: { _tag: "Feature", title: "Minekube as a service", story: "Minekube runs its instance for everyone who does not want to run their own." },
@@ -527,11 +527,11 @@ export const minekube = Architecture.make({
     },
 
     // Decisions proposed, awaiting the user.
-    namesInDns: {
+    domainKeys: {
       _tag: "Decision",
       question: "How does a domain resolve to its root key?",
       options: {
-        issuerUrl: { title: "An issuer URL as a network's identity, with a /.well-known/minekube document and OIDC tokens across APIs", tradeoff: "Ties identity to an HTTPS server and a name; keys and DNS do it with less." },
+        issuerUrl: { title: "An issuer URL as a domain's identity, with a /.well-known/minekube document and OIDC tokens across APIs", tradeoff: "Ties identity to an HTTPS server and a name; keys and DNS do it with less." },
         dns: { title: "The key is in the record that routes: arena.example.net CNAME (or _minecraft._tcp SRV) <z32-key>.<edge-domain>; a TXT _minekube.<domain> only where the apex cannot point (A records, CNAME flattening). The edge checks back: a server must show a token 'serves <domain>' rooted in that key. A bare key is <z32-key>.<edge-domain>; server addresses come from iroh's address lookup (iroh-dns-server)." },
         txtOnly: { title: "A TXT record _minekube.<domain> beside a CNAME to the edge, as DKIM and AT Protocol", tradeoff: "Two records to set where one does both." },
         dane: { title: "DANE (TLSA)", tradeoff: "Binds a transport's TLS key and needs DNSSEC; the root key is an offline signing key, and many domains have no DNSSEC." },
@@ -545,7 +545,7 @@ export const minekube = Architecture.make({
       question: "How is trust expressed inside the system?",
       options: {
         statements: { title: "The connection proves who calls; capability tokens rooted in the domain's key say what they may, checked offline. Relationships (teams, roles) live only in access, which issues short-lived tokens; OIDC only as an adapter for foreign identities." },
-        oidc: { title: "OIDC tokens everywhere", tradeoff: "An HTTPS issuer and JWKS per network; every check fetches keys from an API; no delegation." },
+        oidc: { title: "OIDC tokens everywhere", tradeoff: "An HTTPS issuer and JWKS per domain; every check fetches keys from an API; no delegation." },
         replicated: { title: "Relationships replicated to every checker, as Zanzibar (OpenFGA, SpiceDB)", tradeoff: "Every checker holds every domain's relationships; a foreign domain is not in your copy; the copy shows who belongs where." },
       },
       selected: { option: "statements", why: "Works offline and across domains, delegation built in; relationships stay where they are managed, as SPIFFE and cloud IAM do it.", settled: true },
@@ -778,10 +778,10 @@ export const minekube = Architecture.make({
     // Decisions still open.
     playerFreedom: {
       _tag: "Decision",
-      question: "Who decides where a player may go: the player, or the network they are in?",
+      question: "Who decides where a player may go: the player, or the domain they are in?",
       options: {
         players: { title: "Players free, door and game data with the domain: a player asks, the server they are on carries it out (our SDKs and hub do by default, a domain's own code may refuse), the destination's door decides who comes in, the transfer cookie names the way back; social data (friends, parties, who may see them) is the player's, on their key, in services they choose, shown to a domain by their capability; game data is the domain's." },
-        network: { title: "Network keeps control of its players", tradeoff: "Social data with the domain and moves off by default: a player loses their friends with every domain, and federation becomes islands." },
+        domain: { title: "The domain keeps control of its players", tradeoff: "Social data with the domain and moves off by default: a player loses their friends with every domain, and federation becomes islands." },
       },
       selected: { option: "players", why: "It is what the mechanism already says (only the current server can transfer, only the destination can admit), and what is the player's travels with them.", settled: true },
       source: "user 2026-12-09",
@@ -836,6 +836,8 @@ export const minekube = Architecture.make({
     },
 
     // Findings: facts the architecture rests on.
+    vanillaClientNoBundles: { _tag: "Finding", claim: "Mojang's own client runs no bundles: a test sees it through its log, or through a driver bundle on the server or proxy that acts as the player.", evidence: { _tag: "Read", where: "the old tree, apps/runtimes/minestom/test/client.e2e.ts and examples/lobby/matrix.e2e.ts" }, date: "2026-12-10" },
+    clientNeedsVulkan: { _tag: "Finding", claim: "Minecraft 26.3's client hangs without a Vulkan driver instead of failing, so a client without a desktop needs xvfb and Mesa.", evidence: { _tag: "Read", where: "the old tree, docs/network.md (from Passage's client conformance)" }, date: "2026-12-10" },
     irohProxyUtils: { _tag: "Finding", claim: "n0's iroh-proxy-utils (0.3.0, work in progress) carries one HTTP/1.1 connection per iroh stream under ALPN iroh-http-proxy/1, as a CONNECT tunnel or an absolute-form request; n0 publishes nothing for HTTP/3 over iroh, the community's iroh-h3 (0.4.0) does.", evidence: { _tag: "Documented", url: "https://github.com/n0-computer/iroh-proxy-utils" }, date: "2026-12-10" },
     bunUnixFetch: { _tag: "Finding", claim: "Bun's fetch over a Unix socket keeps the URL's host as Host, so a server on the socket can route by it.", evidence: { _tag: "Tested", file: "architecture/evidence/BunUnixSocket.test.ts", name: "fetch over a Unix socket keeps the URL's host as Host" }, date: "2026-12-10" },
     bunUnixWebSocket: { _tag: "Finding", claim: "Bun's WebSocket over ws+unix sends Host: localhost, so a domain has to travel another way.", evidence: { _tag: "Tested", file: "architecture/evidence/BunUnixSocket.test.ts", name: "WebSocket over ws+unix sends Host: localhost" }, date: "2026-12-10" },
@@ -875,6 +877,7 @@ export const minekube = Architecture.make({
     alchemyConfigOnly: { _tag: "Finding", claim: "Alchemy v2 beta.88 misses a change of configuration alone: Worker env read from Effect Config in init does not show in the plan; declared as props it does.", evidence: { _tag: "Documented", url: "https://github.com/alchemy-run/alchemy/issues/1850" }, date: "2026-12-09" },
 
     // Possibilities: what the architecture opens without planning it.
+    versionMatrix: { _tag: "Possibility", title: "Every client version, tested", story: "Each protocol version a proxy serves is joined by Mojang's own client of that version, as Passage's client conformance does." },
     domainStories: { _tag: "Possibility", title: "Services proven as models", story: "A service's domain is written as Alchemy models, its rules tested as given/when/then stories and its invariants proven by Verify.model.", waitsFor: "A service whose rules are worth modelling, and its own decision." },
     playerStories: { _tag: "Possibility", title: "Stories a player tells", story: "An acceptance drives a headless Minecraft client against the dev network, as a player would." },
     workersInVitest: { _tag: "Possibility", title: "Unit tests inside workerd", story: "A module that must hold on Workers runs its unit tests in workerd too, through Cloudflare's Vitest plugin.", waitsFor: "A difference between Bun and workerd that a service's acceptance misses." },
@@ -952,7 +955,7 @@ export const minekube = Architecture.make({
   },
 
   realizes: {
-    joinByName: ["edge", "domain", "connection", "key", "node", "rustCore", "jvmConnector", "paperRuntime"],
+    joinByDomain: ["edge", "domain", "connection", "key", "node", "rustCore", "jvmConnector", "paperRuntime"],
     paperGames: ["platformPaper"],
     minestomGames: ["platformMinestom"],
     proxyBundles: ["platformVelocity"],
@@ -986,8 +989,8 @@ export const minekube = Architecture.make({
   },
 
   acceptedThrough: {
-    // Our own client, launched to join by name as a player would (Quick Play), with its runtime to report what it sees.
-    joinByName: ["fabricRuntime"],
+    // Our own client, launched to join by domain as a player would (Quick Play), with its runtime to report what it sees.
+    joinByDomain: ["fabricRuntime"],
   },
   governs: {
     testing: ["core", "alchemy", "lint", "examples"],
@@ -1007,7 +1010,7 @@ export const minekube = Architecture.make({
     freeTierModule: ["freeTier"],
     noUserServers: ["hosting", "hostAgent", "minekubeDeployment"],
     ownArea: ["minekubeDeployment", "website"],
-    namesInDns: ["domain", "subdomains", "rustCore"],
+    domainKeys: ["domain", "subdomains", "rustCore"],
     durableState: ["durableStore", "iam", "parties", "subdomains", "hosting"],
     treeLayout: ["node", "jvmConnector", "rustCore", "rollout", "runtimeCore", "typeGenerator", "permissions", "workerPlatform", "paperRuntime", "minestomRuntime", "velocityRuntime", "fabricRuntime", "hostAgent", "core", "platformPaper", "platformMinestom", "platformVelocity", "platformClient", "platformTypes", "renderer", "presence", "httpIdentity", "capabilities", "release", "oidcAdapter", "mojangAdapter", "transfer", "iam", "freeTier", "alchemy", "lint", "subdomains", "hosting", "parties", "storage", "dashboard", "cli", "minekubeDeployment", "entry", "hub", "website", "examples", "forwarding"],
     statementsInside: ["capability", "capabilities", "oidcAdapter", "mojangAdapter", "iam"],
@@ -1045,6 +1048,8 @@ export const minekube = Architecture.make({
   conflicts: [
   ],
   supports: {
+    vanillaClientNoBundles: ["testing"],
+    clientNeedsVulkan: ["testing"],
     irohProxyUtils: ["rpcInsideHttpOutside", "node"],
     bunUnixFetch: ["rpcInsideHttpOutside", "nodeProtocol"],
     bunUnixWebSocket: ["rpcInsideHttpOutside"],
@@ -1065,8 +1070,8 @@ export const minekube = Architecture.make({
     gossipMessageSize: ["blobsAndGossip", "gossip", "release"],
     irohJs: ["oneBinary"],
     irohNoAuthorization: ["statementFormat", "revocation", "capability"],
-    keyFitsLabel: ["namesInDns", "domain"],
-    atprotoHandles: ["namesInDns"],
+    keyFitsLabel: ["domainKeys", "domain"],
+    atprotoHandles: ["domainKeys"],
     encryptedAfterLogin: ["edgeTerminates", "entry"],
     workersNoUdp: ["rpcInsideHttpOutside"],
     graalVm2505: ["graalJs", "sandboxLevels"],
@@ -1084,6 +1089,7 @@ export const minekube = Architecture.make({
     alchemyConfigOnly: ["alchemy", "alchemyConfig"],
   },
   enabledBy: {
+    versionMatrix: ["testing", "velocityRuntime"],
     domainStories: ["testing", "alchemy"],
     playerStories: ["testing"],
     workersInVitest: ["testing"],
@@ -1094,13 +1100,13 @@ export const minekube = Architecture.make({
     ociApi: ["blobsAndGossip", "storage", "bundle", "release"],
     serverPlayerBundles: ["playerBundlesWhere", "permissions", "transfer"],
     scopedRights: ["rightsGranularity", "permissions"],
-    edgesAnywhere: ["edgeAbuse", "namesInDns", "edge", "node"],
+    edgesAnywhere: ["edgeAbuse", "domainKeys", "edge", "node"],
     servicesOnWorkers: ["rpcInsideHttpOutside", "durableStore", "storage"],
     ticketShare: ["iroh", "connection", "key"],
     hibernatingServices: ["rpcInsideHttpOutside", "durableStore"],
     logicOffTick: ["effectWorkers", "workerPlatform"],
     irohInBrowser: ["iroh", "connection"],
-    resolveEndpoint: ["namesInDns", "node"],
+    resolveEndpoint: ["domainKeys", "node"],
     canaryReports: ["subscriptions", "rollout"],
     edgeOnlyMachines: ["oneBinary", "node"],
   },

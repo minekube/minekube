@@ -19,6 +19,8 @@ Lint rules for bundles: Java.type at top level, no package objects.
 
 ## Findings
 
+- Mojang's own client runs no bundles: a test sees it through its log, or through a driver bundle on the server or proxy that acts as the player. (read in the old tree, apps/runtimes/minestom/test/client.e2e.ts and examples/lobby/matrix.e2e.ts, 2026-12-10)
+- Minecraft 26.3's client hangs without a Vulkan driver instead of failing, so a client without a desktop needs xvfb and Mesa. (read in the old tree, docs/network.md (from Passage's client conformance), 2026-12-10)
 - Vitest 5 with @effect/vitest runs in the Bun runtime (bun --bun vitest), with TestClock, TestConsole and a Scope per it.effect; Effect develops v4 the same way. (tested, `architecture/evidence/EffectVitest.test.ts` "it.effect runs on Bun with a TestClock", 2026-12-10)
 - it.effect.fails passes while its body fails and fails the run once it passes, so a pending acceptance reports itself done. (tested, `architecture/evidence/EffectVitest.test.ts` "it.effect.fails passes while the story still fails", 2026-12-10)
 - Cloudflare's @cloudflare/vitest-plugin (formerly vitest-pool-workers) runs the same test file inside workerd as a second Vitest project, with Vitest 5. (measured, `architecture/evidence/2026-12-10-test-runners.md`, 2026-12-10)
@@ -27,6 +29,7 @@ Lint rules for bundles: Java.type at top level, no package objects.
 
 ## Possibilities
 
+- Every client version, tested: Each protocol version a proxy serves is joined by Mojang's own client of that version, as Passage's client conformance does.
 - Services proven as models: A service's domain is written as Alchemy models, its rules tested as given/when/then stories and its invariants proven by Verify.model. Waits for: A service whose rules are worth modelling, and its own decision.
 - Stories a player tells: An acceptance drives a headless Minecraft client against the dev network, as a player would.
 - Unit tests inside workerd: A module that must hold on Workers runs its unit tests in workerd too, through Cloudflare's Vitest plugin. Waits for: A difference between Bun and workerd that a service's acceptance misses.

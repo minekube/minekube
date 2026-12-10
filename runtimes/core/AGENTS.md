@@ -7,7 +7,7 @@ GraalJS in the server: one context per bundle, load and swap on save, JS kept on
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/runtimes/core/src/main`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Bundle (`bundle`) (a primitive). Anything else is a change to the graph first.
 - **Used by:** JVM platform (`platformJvm`), Permissions (`permissions`), Worker platform (`workerPlatform`), Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`), Fabric runtime (`fabricRuntime`), Forwarding (`forwarding`).
-- **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Hot reload (`hotReload`), Live from the laptop (`devLive`), Login by joining (`login`), Player bundles (`playerBundles`), Features as subscriptions (`serviceBundles`), Isolated bundles (`isolation`), Heavy work off the tick (`offTick`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
+- **Serves:** Join by domain (`joinByDomain`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Hot reload (`hotReload`), Live from the laptop (`devLive`), Login by joining (`login`), Player bundles (`playerBundles`), Features as subscriptions (`serviceBundles`), Isolated bundles (`isolation`), Heavy work off the tick (`offTick`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
 - **Status:** buildable now.
 
 ## Decisions

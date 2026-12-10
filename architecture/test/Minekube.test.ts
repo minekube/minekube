@@ -29,6 +29,7 @@ layer(BunServices.layer)((it) => {
       const exists = (path: string) => Array.some(files, (file) => file === path || String.startsWith(`${path}/`)(file));
       const taken = Array.flatMap(minekube.entries, ({ node }) => {
         if (node._tag === "Block" && node.origin._tag === "Old") return node.origin.paths;
+        if (node._tag === "Feature") return node.formerly ?? [];
         if (node._tag === "Retired") return node.where;
         return [];
       });
