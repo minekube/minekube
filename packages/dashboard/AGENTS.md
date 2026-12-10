@@ -9,7 +9,7 @@ The web tools: an Effect UI app.
 - **May use only:** Renderer (`renderer`) (`packages/renderer`), IAM (`iam`) (`services/iam`), Hosting (`hosting`) (`services/hosting`), Subdomains (`subdomains`) (`services/subdomains`), Storage (`storage`) (`services/storage`). Anything else is a change to the graph first.
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
-- **Status:** waits on What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`), How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), How does a server come to serve its domain, with a host agent or without one, and how does anyone see who vouches for it? (`serverJoin`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** waits on What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`), How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 

@@ -9,12 +9,20 @@ The Minecraft client's API for client bundles.
 - **May use only:** Core (`core`) (`packages/minekube`), JVM platform (`platformJvm`) (`packages/platform/jvm`), Fabric runtime (`fabricRuntime`) (`runtimes/fabric`), Platform types (`platformTypes`) (`packages/types/paper`, `packages/types/minestom`, `packages/types/velocity`, `packages/types/minecraft`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Client bundles (`clientBundles`).
-- **Status:** waits on How does a server come to serve its domain, with a host agent or without one, and how does anyone see who vouches for it? (`serverJoin`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** waits on What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 
 - How do games reach their platform? (`nativeApi`): Directly, through types generated from the platform's jars; one SDK per platform.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks. Files as Effect names its own: modules PascalCase in src, implementation camelCase in src/internal closed by exports, folders lowercase; a module's tests in test/, an Effect UI component's beside it by kind (.story, .scene, .play, .cases); each feature's acceptance in acceptance/<feature>.test.ts; nothing in the tree that no block places, and Layout checks all of it.
+
+## Findings
+
+- Hytale's dedicated server runs on Java 25, loads Java plugins from its plugins folder and speaks QUIC over UDP. (https://support.hytale.com/hc/en-us/articles/45326769420827, 2026-12-10)
+
+## Possibilities
+
+- Games beyond Minecraft: Another game uses the same layers: keys, domains, capabilities, releases, hosts and telemetry know no game; a JVM game server such as Hytale's gets a runtime, a platform package and generated types as Paper does, its edge reads QUIC's SNI over UDP as it reads TLS's, and a server outside the JVM gets a runtime of its own. Waits for: A first game beside Minecraft, and a check that its client sends a name the edge can route by.
 
 ## Layout
 

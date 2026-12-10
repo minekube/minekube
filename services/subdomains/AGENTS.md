@@ -9,7 +9,7 @@ Hands out names in a zone its operator owns (arena.g.minekube.net): writes the C
 - **May use only:** Domain (`domain`) (a primitive), Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), HTTP identity (`httpIdentity`) (`packages/minekube/src/HttpSignature.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
 - **Used by:** Dashboard (`dashboard`), mk (`cli`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
-- **Status:** waits on How does a server come to serve its domain, with a host agent or without one, and how does anyone see who vouches for it? (`serverJoin`).
+- **Status:** buildable now.
 
 ## Decisions
 
@@ -36,6 +36,7 @@ Hands out names in a zone its operator owns (arena.g.minekube.net): writes the C
 
 ## Possibilities
 
+- Games beyond Minecraft: Another game uses the same layers: keys, domains, capabilities, releases, hosts and telemetry know no game; a JVM game server such as Hytale's gets a runtime, a platform package and generated types as Paper does, its edge reads QUIC's SNI over UDP as it reads TLS's, and a server outside the JVM gets a runtime of its own. Waits for: A first game beside Minecraft, and a check that its client sends a name the edge can route by.
 - HTTP/3 over iroh: Calls between nodes multiplex on one connection with compressed headers, through iroh-h3 or an n0 equivalent. Waits for: iroh-h3 maturing, or n0 offering it.
 - Browsers reach services by WebTransport: A browser opens bidirectional streams to a service on a node, as web-transport-iroh allows. Waits for: A WebTransport socket in Effect.
 - Edges at any provider: Anyone runs edges on Hetzner, fly.io, OVH or others behind their Minecraft DDoS protection; the DNS behind the key's name picks one by Geo-DNS or anycast. Waits for: A check per provider that it passes raw TCP and UDP.

@@ -9,7 +9,7 @@ Lint rules for bundles: Java.type at top level, no package objects.
 - **May use only:** Core (`core`) (`packages/minekube`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Strict checks (`strictChecks`).
-- **Status:** waits on How does a server come to serve its domain, with a host agent or without one, and how does anyone see who vouches for it? (`serverJoin`).
+- **Status:** buildable now.
 
 ## Decisions
 

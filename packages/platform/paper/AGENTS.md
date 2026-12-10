@@ -9,7 +9,7 @@ Paper's native API for games, with Effect.
 - **May use only:** Core (`core`) (`packages/minekube`), JVM platform (`platformJvm`) (`packages/platform/jvm`), Paper runtime (`paperRuntime`) (`runtimes/paper`), Platform types (`platformTypes`) (`packages/types/paper`, `packages/types/minestom`, `packages/types/velocity`, `packages/types/minecraft`). Anything else is a change to the graph first.
 - **Used by:** Examples (`examples`).
 - **Serves:** Paper games (`paperGames`), Many matches in one server (`manyMatches`), Docs and examples (`docs`).
-- **Status:** waits on How does a server come to serve its domain, with a host agent or without one, and how does anyone see who vouches for it? (`serverJoin`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** waits on What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 
@@ -19,7 +19,12 @@ Paper's native API for games, with Effect.
 
 ## Findings
 
+- Hytale's dedicated server runs on Java 25, loads Java plugins from its plugins folder and speaks QUIC over UDP. (https://support.hytale.com/hc/en-us/articles/45326769420827, 2026-12-10)
 - Paper.event's toMessage runs synchronously in Paper's dispatch with the current model, and cancel: true cancels the event in the same tick. (read in old tree, the Paper SDK's event subscription, 2026-12-09)
+
+## Possibilities
+
+- Games beyond Minecraft: Another game uses the same layers: keys, domains, capabilities, releases, hosts and telemetry know no game; a JVM game server such as Hytale's gets a runtime, a platform package and generated types as Paper does, its edge reads QUIC's SNI over UDP as it reads TLS's, and a server outside the JVM gets a runtime of its own. Waits for: A first game beside Minecraft, and a check that its client sends a name the edge can route by.
 
 ## Layout
 

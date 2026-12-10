@@ -8,7 +8,7 @@ One Rust binary per machine is its only way in: the data path (edge, relay, doma
 - **May use only:** Key (`key`) (a primitive), Connection (`connection`) (a primitive), Domain (`domain`) (a primitive), Edge (`edge`) (a primitive), Bundle (`bundle`) (a primitive), Rust core (`rustCore`) (`crates/minekube`), iroh-blobs (`blobs`) (the package `iroh-blobs`), iroh-gossip (`gossip`) (the package `iroh-gossip`). Anything else is a change to the graph first.
 - **Used by:** Host agent (`hostAgent`), mk (`cli`), Minekube's stack (`minekubeDeployment`), Storage (`storage`).
 - **Serves:** Join by domain (`joinByDomain`), Route players (`routePlayers`), Hot reload (`hotReload`), Hosted clients (`hostedClients`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Live view and recordings (`liveView`), Self-host the stack (`selfHost`), Federation (`federation`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`), See what happens (`observability`).
-- **Status:** waits on How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), How does a server come to serve its domain, with a host agent or without one, and how does anyone see who vouches for it? (`serverJoin`).
+- **Status:** waits on How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`).
 
 ## Decisions
 
@@ -40,6 +40,7 @@ One Rust binary per machine is its only way in: the data path (edge, relay, doma
 ## Possibilities
 
 - Abuse rules from data: An edge's operator writes limits from the connection records they collected: which domains, networks and patterns cost what. Waits for: Records from real traffic.
+- Games beyond Minecraft: Another game uses the same layers: keys, domains, capabilities, releases, hosts and telemetry know no game; a JVM game server such as Hytale's gets a runtime, a platform package and generated types as Paper does, its edge reads QUIC's SNI over UDP as it reads TLS's, and a server outside the JVM gets a runtime of its own. Waits for: A first game beside Minecraft, and a check that its client sends a name the edge can route by.
 - Traces while developing: mk dev shows a game's traces and the connection records locally, with the same OTLP the operators use.
 - Clients through their node: A hosted client reaches a domain over iroh through its host's node, without a public address.
 - HTTP/3 over iroh: Calls between nodes multiplex on one connection with compressed headers, through iroh-h3 or an n0 equivalent. Waits for: iroh-h3 maturing, or n0 offering it.

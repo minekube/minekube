@@ -123,7 +123,7 @@ export const minekube = Architecture.make({
     connection: { _tag: "Primitive", title: "Connection", what: "An iroh connection: QUIC, hole punching, a relay as fallback. A protocol is an ALPN name." },
     domain: { _tag: "Primitive", title: "Domain", what: "A DNS name and everything under it (or a bare key, through pkarr). It resolves to its root key, which delegates to servers, bundles and roles: arena.example.net is a domain, lobby.arena.example.net is in it." },
     capability: { _tag: "Primitive", title: "Capability", what: "A signed token: a key grants another key what it may do in a domain, until when; whoever holds it can narrow it, and it is checked offline against the domain's root key. Who calls is not in it: the iroh connection proves that." },
-    edge: { _tag: "Primitive", title: "Edge", what: "Takes a TCP connection, reads the name it asks for (a Minecraft handshake's hostname, or a TLS ClientHello's SNI), resolves it to a key and forwards the bytes unread over an iroh stream. Reading the Minecraft handshake is the only Minecraft-specific part. Which edge a player reaches is DNS's: a domain's record names its edge domain, Minekube's or anyone's own, so traffic goes straight to the edge its owner chose; an edge never moves a player, a server does, by a transfer to a hostname that DNS resolves again." },
+    edge: { _tag: "Primitive", title: "Edge", what: "Takes a TCP connection, reads the name it asks for (a Minecraft handshake's hostname, or a TLS ClientHello's SNI), resolves it to a key and forwards the bytes unread over an iroh stream. Reading the Minecraft handshake is the only Minecraft-specific part: one reader beside TLS's SNI, and another game is another reader. Which edge a player reaches is DNS's: a domain's record names its edge domain, Minekube's or anyone's own, so traffic goes straight to the edge its owner chose; an edge never moves a player, a server does, by a transfer to a hostname that DNS resolves again." },
     bundle: { _tag: "Primitive", title: "Bundle", what: "Code is its content hash, written as a digest (blake3:<hex>), the address iroh-blobs fetches it by. Running a domain means a release: domain X runs hash Y." },
 
     // Layer 1: runtimes and mechanism, where code runs.
@@ -885,7 +885,7 @@ export const minekube = Architecture.make({
         perServer: { title: "The domain's owner trusts every server's key one by one", tradeoff: "A step for every server, and again for every instance that starts without its volume." },
         declared: { title: "Server keys declared in the domain's Alchemy stack", tradeoff: "A deploy for every server, and the key copied out of a console first." },
       },
-      selected: { option: "hostVouches", why: "Proposed: the domain's owner decides once per host, not per server; a stolen server key is worth minutes; the chain says who runs what without a registry.", settled: false },
+      selected: { option: "hostVouches", why: "The domain's owner decides once per host, not per server, and automation needs nobody after that; a stolen server key is worth minutes; the chain says who runs what without a registry; any program with a delegation can be a host.", settled: true },
       source: "user 2026-12-10",
     },
     grantShape: {
@@ -1010,6 +1010,7 @@ export const minekube = Architecture.make({
     irohNoAuthorization: { _tag: "Finding", claim: "iroh has no authorization model: tickets hold addresses, the after_handshake hook and AccessLimit allow or deny an EndpointId, iroh-services revokes only by short lifetimes.", evidence: { _tag: "Read", where: "iroh-util access_limit.rs, iroh-services caps.rs" }, date: "2026-12-09" },
     keyFitsLabel: { _tag: "Finding", claim: "A z32 key is 52 characters and a DNS label may have 63, so a key is the first label of a CNAME or SRV target.", evidence: { _tag: "Documented", url: "https://www.rfc-editor.org/rfc/rfc1035" }, date: "2026-12-09" },
     atprotoHandles: { _tag: "Finding", claim: "atproto binds a handle to an identity by a _atproto TXT record or /.well-known, checked back from the identity: a standard for name to key without DNSSEC.", evidence: { _tag: "Documented", url: "https://atproto.com/specs/handle" }, date: "2026-12-09" },
+    hytaleServer: { _tag: "Finding", claim: "Hytale's dedicated server runs on Java 25, loads Java plugins from its plugins folder and speaks QUIC over UDP.", evidence: { _tag: "Documented", url: "https://support.hytale.com/hc/en-us/articles/45326769420827" }, date: "2026-12-10" },
     spiffe: { _tag: "Finding", claim: "SPIFFE gives each workload a short-lived identity within a trust domain, issued by an agent on its node after the node itself was attested, and renewed while it runs.", evidence: { _tag: "Documented", url: "https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/" }, date: "2026-12-10" },
     effectOtlp: { _tag: "Finding", claim: "Effect 4.2.1 exports traces, metrics and logs by OTLP itself (effect/observability, no OpenTelemetry SDK), forwards browsers' exports (OtlpProxy), offers Prometheus metrics, and its RPC messages carry traceId and spanId.", evidence: { _tag: "Read", where: "effect 4.2.1, observability/ and rpc/RpcMessage.ts" }, date: "2026-12-10" },
     oldPreamble: { _tag: "Finding", claim: "The old relay wrote a preamble of its own (length, version, client address, host, network, the handshake bytes) under the ALPN minekube/play/0, which the connector parsed before passing bytes on.", evidence: { _tag: "Read", where: "the old tree, packages/connect/connect-wire/src/preamble.rs" }, date: "2026-12-10" },
@@ -1065,6 +1066,7 @@ export const minekube = Architecture.make({
     warmWorlds: { _tag: "Possibility", title: "Warm worlds for matches", story: "The SDK keeps worlds from assets ready, so a match starts without loading one on the tick.", waitsFor: "A measurement of what creating a world costs on Paper." },
     typedServerSettings: { _tag: "Possibility", title: "Typed server settings", story: "The type generator emits Schemas for a platform's configuration, so a setup program writes it typed.", waitsFor: "A check that Paper's configuration classes are readable from its jar." },
     providerHosts: { _tag: "Possibility", title: "Hosts on providers' APIs", story: "Anyone writes a host on a server provider's API (renting, starting and stopping servers there, as Nitrado's NitrAPI offers) that vouches for the servers it starts, so a domain's servers run at any provider without our host agent." },
+    otherGames: { _tag: "Possibility", title: "Games beyond Minecraft", story: "Another game uses the same layers: keys, domains, capabilities, releases, hosts and telemetry know no game; a JVM game server such as Hytale's gets a runtime, a platform package and generated types as Paper does, its edge reads QUIC's SNI over UDP as it reads TLS's, and a server outside the JVM gets a runtime of its own.", waitsFor: "A first game beside Minecraft, and a check that its client sends a name the edge can route by." },
     abuseFromData: { _tag: "Possibility", title: "Abuse rules from data", story: "An edge's operator writes limits from the connection records they collected: which domains, networks and patterns cost what.", waitsFor: "Records from real traffic." },
     localTraces: { _tag: "Possibility", title: "Traces while developing", story: "mk dev shows a game's traces and the connection records locally, with the same OTLP the operators use." },
     edgeOnlyMachines: { _tag: "Possibility", title: "Machines that only run an edge", story: "An edge machine needs the Rust binary alone, no Bun and no JVM." },
@@ -1238,6 +1240,7 @@ export const minekube = Architecture.make({
   supports: {
     effectOtlp: ["telemetry"],
     spiffe: ["serverJoin"],
+    hytaleServer: ["nativeApi"],
     oldPreamble: ["streamPreamble"],
     transferAfterLogin: ["edgeTerminates", "domainKeys", "routerProtocol"],
     paperclipPatches: ["instancePrograms"],
@@ -1289,7 +1292,8 @@ export const minekube = Architecture.make({
   },
   enabledBy: {
     abuseFromData: ["telemetry", "edgeAbuse"],
-    providerHosts: ["javaPlugins", "hostAgent"],
+    otherGames: ["nativeApi", "iroh", "domainKeys"],
+    providerHosts: ["javaPlugins", "hostAgent", "serverJoin"],
     localTraces: ["telemetry", "cli"],
     botPlayers: ["instancePrograms", "fabricRuntime"],
     cameras: ["instancePrograms", "renderer"],
