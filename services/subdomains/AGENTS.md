@@ -7,8 +7,8 @@ Hands out names in a zone its operator owns (arena.g.minekube.net): writes the C
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/platform/api/src/Routes.ts`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Domain (`domain`) (a primitive), Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), HTTP identity (`httpIdentity`) (`packages/minekube/src/HttpSignature.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
-- **Used by:** Dashboard (`dashboard`), mk (`cli`), Minekube's stack (`minekubeDeployment`).
-- **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
+- **Used by:** Dashboard (`dashboard`), Minekube's stack (`minekubeDeployment`).
+- **Serves:** Live from the laptop (`devLive`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Status:** buildable now.
 
 ## Decisions

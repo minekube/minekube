@@ -39,14 +39,14 @@ const localLikeRemote: Law = {
 
 const oneCapabilityThreeSurfaces: Law = {
   name: "oneCapabilityThreeSurfaces",
-  says: "An operator feature reaches a service, the CLI and the config surface.",
+  says: "An operator feature reaches a contract (a service or a host), the CLI and the config surface.",
   violations: (architecture) =>
     Array.flatMap(architecture.entries, ({ id, node }) => {
       if (node._tag !== "Feature" || node.operator !== true) return [];
       const needed = closure(architecture, id);
       const has = (want: string) => Array.some(needed, (entry) => entry.id === want);
-      const service = Array.some(needed, (entry) => entry.node._tag === "Block" && entry.node.layer === 3 && entry.id !== "cli" && entry.id !== "dashboard");
-      const missing = [...(has("cli") ? [] : ["the CLI"]), ...(has("alchemy") ? [] : ["the config surface"]), ...(service ? [] : ["a service"])];
+      const contract = Array.some(needed, (entry) => entry.node._tag === "Block" && entry.node.contract === true);
+      const missing = [...(has("cli") ? [] : ["the CLI"]), ...(has("alchemy") ? [] : ["the config surface"]), ...(contract ? [] : ["a contract"])];
       return missing.length === 0 ? [] : [{ law: "oneCapabilityThreeSurfaces", subject: id, detail: `lacks ${Array.join(missing, ", ")}` }];
     }),
 };

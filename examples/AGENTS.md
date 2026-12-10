@@ -5,7 +5,7 @@ Games and backends to copy.
 
 - **Layer:** 4, stacks. Runs on graaljs, workers.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `examples`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** Paper platform (`platformPaper`) (`packages/platform/paper`), Velocity platform (`platformVelocity`) (`packages/platform/velocity`), HTTP identity (`httpIdentity`) (`packages/minekube/src/HttpSignature.ts`), Alchemy config (`alchemy`) (`packages/alchemy`). Anything else is a change to the graph first.
+- **May use only:** Paper platform (`platformPaper`) (`packages/platform/paper`), Alchemy config (`alchemy`) (`packages/alchemy`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Docs and examples (`docs`).
 - **Status:** waits on How does a stack name a bundle and its entries (main, bootstrap), instead of paths as strings? (`bundleEntries`), What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`), What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).

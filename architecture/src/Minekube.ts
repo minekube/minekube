@@ -214,6 +214,7 @@ export const minekube = Architecture.make({
     hostAgent: {
       _tag: "Block",
       layer: 1,
+      contract: true,
       title: "Host agent",
       what: "Starts instances of every kind (servers, proxies, clients, many at once) within the grants its owner signed, on a laptop, a machine or a Kubernetes cluster: an Effect program that drives the machine's node. What it runs comes from a description per platform as data in its module Platform.ts (paper, minestom, velocity, gate, client: the source, which files may be shared, the start), the versions a runtime supports from that runtime's release manifest; a request such as paper@26.3 is resolved once to version, build and hash and kept so. Each instance is given as an OCI runtime config (its port, its own directory, its volumes, programs and assets read-only, its memory and CPU) and runs in an isolation class its host offers, named as Kubernetes names a RuntimeClass: none, a container, gVisor, a microVM, as the host's operator decides; its first process is its operator's setup program. Published as an image and an Alchemy resource, so anyone runs it on their own cluster, as Minekube does for its hub.",
       runs: [ts],
@@ -267,6 +268,7 @@ export const minekube = Architecture.make({
     iam: {
       _tag: "Block",
       layer: 3,
+      contract: true,
       title: "IAM",
       what: "Identity and access: who you are (a Minecraft login, an outside OIDC identity) and what you may (teams and roles, on a relationship engine), issued as short-lived capabilities.",
       runs: [ts, "workers"],
@@ -304,6 +306,7 @@ export const minekube = Architecture.make({
     subdomains: {
       _tag: "Block",
       layer: 3,
+      contract: true,
       title: "Subdomains",
       what: "Hands out names in a zone its operator owns (arena.g.minekube.net): writes the CNAME to the holder's key. Not needed for a join or a domain of one's own.",
       runs: ["workers", ts],
@@ -312,15 +315,17 @@ export const minekube = Architecture.make({
     hosting: {
       _tag: "Block",
       layer: 3,
+      contract: true,
       title: "Hosting",
       what: "Which host runs which instance, by the grants hosts signed.",
       runs: ["workers", ts],
       origin: { _tag: "Old", change: "rework", paths: ["apps/platform/api/src/Instances.ts", "apps/platform/api/src/Managed.ts"] }, at: ["services/hosting"],
     },
-    parties: { _tag: "Block", layer: 3, title: "Parties", what: "A party per key: an aggregate whose members are a view, and whose size limit is an invariant.", runs: ["workers", ts], origin: { _tag: "New" }, at: ["services/parties"] },
+    parties: { _tag: "Block", layer: 3, contract: true, title: "Parties", what: "A party per key: an aggregate whose members are a view, and whose size limit is an invariant.", runs: ["workers", ts], origin: { _tag: "New" }, at: ["services/parties"] },
     storage: {
       _tag: "Block",
       layer: 3,
+      contract: true,
       title: "Storage",
       what: "Each domain's tracker and anchor: keeps blobs available (pinning) while those who made them are offline, names who else has them, and keeps the latest release and block list for whoever joins a topic late. Beside a node it keeps blobs on disk, offered by iroh-blobs and the node's HTTPS; on Workers in R2, offered by HTTPS.",
       runs: [ts, "workers"],
@@ -364,7 +369,7 @@ export const minekube = Architecture.make({
     hostedClients: { _tag: "Feature", title: "Hosted clients", story: "A host runs Minecraft clients as it runs servers, many at once, to test, play or watch, managed the same way." },
     existingServers: { _tag: "Feature", title: "Servers one already has", story: "An operator installs the Minekube plugin on a server bought anywhere, beside its plugins, and it joins their domain." },
     storyTests: { _tag: "Feature", title: "Tests without a server", story: "A game's rules run in Bun, with a scripted clock." },
-    devLive: { _tag: "Feature", title: "Live from the laptop", story: "A dev server on a laptop is joinable by anyone, through the live hub, with no deploy." },
+    devLive: { _tag: "Feature", title: "Live from the laptop", story: "A dev server on a laptop is joinable by anyone at a name of its own, with no deploy." },
     deploy: { _tag: "Feature", title: "Deploy", story: "A developer points a domain at a new bundle and can roll back.", operator: true },
     ownHosting: { _tag: "Feature", title: "Hosting on one's own", story: "An operator runs servers always on, on their own machine or cluster.", operator: true },
     freeHosting: { _tag: "Feature", title: "A free allowance", story: "A host operator, if they wish, gives networks a free allowance by their own rules." },
@@ -1058,6 +1063,9 @@ export const minekube = Architecture.make({
     scatteredPrograms: { _tag: "Finding", claim: "The old tree gets programs in five places, each its own way: Paper, Minestom and the client in the CLI, Prism accounts beside them, images on Kubernetes resolved to a digest.", evidence: { _tag: "Read", where: "the old tree, apps/cli and packages/hosts/kubernetes/src/Images.ts" }, date: "2026-12-10" },
     oldSpecNoFiles: { _tag: "Finding", claim: "The old instance spec held platform, version, resources, a class, volumes, JVM properties, input and a start deadline, no server files; the host wrote server.properties; the slowest start measured, a new Paper server whose image was pulled first, took about 65 s.", evidence: { _tag: "Read", where: "the old tree, packages/platform/network/src/Instances.ts and apps/cli/host.ts" }, date: "2026-12-10" },
 
+    // Milestones: what each release includes, and through it everything it needs; nothing else is built for it.
+    launch: { _tag: "Milestone", title: "Launch", story: "A developer goes from mk init to a game players join by its domain: written against Paper's own API, live on their laptop, then always on their own machine, their own cluster or a server they already have, with nothing of it running on Minekube's machines." },
+
     // Possibilities: what the architecture opens without planning it.
     versionMatrix: { _tag: "Possibility", title: "Every client version, tested", story: "Each protocol version a proxy serves is joined by Mojang's own client of that version, as Passage's client conformance does." },
     domainStories: { _tag: "Possibility", title: "Services proven as models", story: "A service's domain is written as Alchemy models, its rules tested as given/when/then stories and its invariants proven by Verify.model.", waitsFor: "A service whose rules are worth modelling, and its own decision." },
@@ -1134,10 +1142,9 @@ export const minekube = Architecture.make({
     presence: ["key", "domain", "capabilities"],
     hub: ["platformMinestom", "transfer", "iam", "presence", "parties"],
     dashboard: ["renderer", "iam", "hosting", "subdomains", "storage"],
-    cli: ["node", "alchemy", "core", "release", "iam", "hosting", "subdomains", "hostAgent"],
+    cli: ["node", "alchemy", "core", "release", "hostAgent"],
     minekubeDeployment: ["website", "entry", "hub", "node", "iam", "hosting", "subdomains", "parties", "storage", "dashboard", "alchemy", "freeTier"],
-    website: ["renderer"],
-    examples: ["platformPaper", "platformVelocity", "httpIdentity", "alchemy"],
+    examples: ["platformPaper", "alchemy"],
     rustCore: ["key", "connection", "domain", "edge", "capability"],
     rollout: ["bundle", "capability", "blobs", "gossip", "rustCore"],
     release: ["capabilities", "bundle"],
@@ -1158,13 +1165,13 @@ export const minekube = Architecture.make({
     realTypes: ["platformTypes"],
     hotReload: ["cli", "runtimeCore", "core", "rollout"],
     storyTests: ["core"],
-    devLive: ["cli", "node", "hub", "transfer"],
-    deploy: ["cli", "alchemy", "release", "rollout", "storage"],
-    ownHosting: ["cli", "alchemy", "hostAgent", "hosting"],
+    devLive: ["cli", "node", "subdomains"],
+    deploy: ["cli", "alchemy", "release", "rollout", "hostAgent"],
+    ownHosting: ["cli", "alchemy", "hostAgent"],
     freeHosting: ["freeTier"],
     access: ["cli", "alchemy", "iam", "capabilities"],
     login: ["iam", "hub"],
-    ciIdentity: ["oidcAdapter"],
+    ciIdentity: ["oidcAdapter", "storage"],
     partiesFeature: ["parties", "transfer"],
     returnTrip: ["transfer"],
     joinable: ["presence"],
@@ -1182,6 +1189,10 @@ export const minekube = Architecture.make({
     stayConnected: ["rollout", "entry", "transfer", "platformVelocity", "runtimeCore", "forwarding"],
     observability: ["node", "rustCore", "jvmConnector", "runtimeCore", "core"],
     playerBundles: ["fabricRuntime", "permissions", "transfer", "rollout"],
+  },
+
+  includes: {
+    launch: ["joinByDomain", "paperGames", "realTypes", "hotReload", "storyTests", "devLive", "deploy", "ownHosting", "existingServers", "docs", "strictChecks", "observability"],
   },
 
   acceptedThrough: {

@@ -18,6 +18,7 @@ const architecture = Architecture.make({
   },
   uses: { runtime: ["key"], service: ["runtime"] },
   realizes: { play: ["service"] },
+  includes: {},
   acceptedThrough: { play: ["runtime"] },
   governs: { choice: ["key", "runtime", "service"] },
   triggers: {},

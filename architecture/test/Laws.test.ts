@@ -23,6 +23,7 @@ const lawful = Architecture.make({
   nodes,
   uses: { runtime: ["key"], service: ["runtime"] },
   realizes: { play: ["service"] },
+  includes: {},
   governs: { choice: ["key", "runtime", "service"] },
   triggers: {},
   becomes: {},
@@ -53,6 +54,7 @@ it.effect("a cycle breaks acyclic, and check fails with it", () =>
       },
       uses: { a: ["b", "key"], b: ["a"] },
       realizes: { play: ["a"] },
+      includes: {},
       governs: { choice: ["key", "a", "b"] },
       triggers: {},
       becomes: {},
@@ -72,6 +74,7 @@ it.effect("a block no feature needs breaks minimal; an ungoverned one breaks acc
       nodes: { ...nodes, unused: { _tag: "Block", layer: 2, title: "Unused", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["packages/unused"] } },
       uses: { runtime: ["key"], service: ["runtime"] },
       realizes: { play: ["service"] },
+      includes: {},
       governs: { choice: ["key", "runtime", "service"] },
       triggers: {},
       becomes: {},
@@ -89,6 +92,7 @@ it.effect("a block an option requires is lawful while the option is selected, an
       nodes: { ...nodes, extra: { _tag: "Block", layer: 2, title: "Extra", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["packages/extra"] } },
       uses: { runtime: ["key"], service: ["runtime"], extra: ["key"] },
       realizes: { play: ["service"] },
+      includes: {},
       governs: { choice: ["key", "runtime", "service"] },
       triggers: { choice: { chosen: ["extra"] } },
       becomes: {},
@@ -113,6 +117,7 @@ it.effect("a feature on nothing that runs breaks grounded", () =>
       },
       uses: {},
       realizes: { play: ["idea"] },
+      includes: {},
       governs: { choice: ["idea"] },
       triggers: {},
       becomes: {},
@@ -130,6 +135,7 @@ it.effect("a selection without an alternative breaks justified", () =>
       nodes: { ...nodes, choice: { ...decided, options: { chosen: { title: "c" } } } },
       uses: { runtime: ["key"], service: ["runtime"] },
       realizes: { play: ["service"] },
+      includes: {},
       governs: { choice: ["key", "runtime", "service"] },
       triggers: {},
       becomes: {},
@@ -148,6 +154,7 @@ it.effect("a settled selection against a principle breaks consistent; a proposed
         nodes: { ...nodes, choice },
         uses: { runtime: ["key"], service: ["runtime"] },
         realizes: { play: ["service"] },
+        includes: {},
         governs: { choice: ["key", "runtime", "service"] },
         triggers: {},
         becomes: {},
@@ -171,6 +178,7 @@ it.effect("keeping a retired path unchanged breaks superseded", () =>
       },
       uses: { runtime: ["key"], service: ["runtime"] },
       realizes: { play: ["service"] },
+      includes: {},
       governs: { choice: ["key", "runtime", "service"] },
       triggers: {},
       becomes: { old: ["runtime"] },
@@ -193,6 +201,7 @@ it.effect("a module of the core that uses a platform breaks contained", () =>
       },
       uses: { runtime: ["key"], service: ["runtime", "core", "transfer"], core: ["key"], paper: ["core"], transfer: ["paper"] },
       realizes: { play: ["service"] },
+      includes: {},
       governs: { choice: ["key", "runtime", "service", "core", "paper", "transfer"] },
       triggers: {},
       becomes: {},
@@ -214,6 +223,7 @@ it.effect("a possibility opened by an undecided decision breaks possible", () =>
       },
       uses: { runtime: ["key"], service: ["runtime"] },
       realizes: { play: ["service"] },
+      includes: {},
       governs: { choice: ["key", "runtime", "service"] },
       triggers: {},
       becomes: {},
@@ -226,7 +236,7 @@ it.effect("a possibility opened by an undecided decision breaks possible", () =>
   }));
 
 // What the type checker refuses: `bun run check` fails if any of these compiles.
-const spec = { oldTree: "test", nodes, uses: {}, realizes: { play: ["service"] }, governs: { choice: ["key"] }, triggers: {}, becomes: {}, conflicts: [], supports: {}, enabledBy: {} } as const;
+const spec = { oldTree: "test", nodes, uses: {}, realizes: { play: ["service"] }, includes: {}, governs: { choice: ["key"] }, triggers: {}, becomes: {}, conflicts: [], supports: {}, enabledBy: {} } as const;
 
 export const refused = [
   // @ts-expect-error Every finding supports something.

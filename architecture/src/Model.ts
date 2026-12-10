@@ -44,6 +44,8 @@ export const Block = Schema.TaggedStruct("Block", {
   origin: Origin,
   /** Where it lives in the tree, once built: a folder of its layer's (`Laws.placed`). None for an external package. */
   at: Schema.optionalKey(Schema.NonEmptyArray(Text)),
+  /** It serves a contract (an RpcGroup at a URL) that operators, the CLI and stacks call: a service, or a host. */
+  contract: Schema.optionalKey(Schema.Literal(true)),
   /** A rule someone chose (who may use what), as opposed to a mechanism. */
   policy: Schema.optionalKey(Schema.Literal(true)),
 });
@@ -114,7 +116,14 @@ export type Finding = typeof Finding.Type;
 export const Possibility = Schema.TaggedStruct("Possibility", { title: Text, story: Text, waitsFor: Schema.optionalKey(Text) });
 export type Possibility = typeof Possibility.Type;
 
-export const Node = Schema.Union([Principle, Primitive, Block, Feature, Decision, Retired, Finding, Possibility]);
+/**
+ * A release worth reaching: the features it includes, and through them everything they need. Only what it includes
+ * is built for it, and every decision governing that is settled before it, so nothing it ships must change after.
+ */
+export const Milestone = Schema.TaggedStruct("Milestone", { title: Text, story: Text });
+export type Milestone = typeof Milestone.Type;
+
+export const Node = Schema.Union([Principle, Primitive, Block, Feature, Decision, Retired, Finding, Possibility, Milestone]);
 export type Node = typeof Node.Type;
 export type Tag = Node["_tag"];
 
@@ -125,6 +134,8 @@ export const Realizes = Schema.TaggedStruct("Realizes", {});
 
 /** A feature's acceptance drives it through this block, as its user would (a client, the CLI): the acceptance waits for it. */
 export const AcceptedThrough = Schema.TaggedStruct("AcceptedThrough", {});
+/** A milestone includes a feature, or an earlier milestone. */
+export const Includes = Schema.TaggedStruct("Includes", {});
 /** A decision shapes a node: it waits until the decision is settled. */
 export const Governs = Schema.TaggedStruct("Governs", {});
 /** An option, once selected, requires a node. */
@@ -139,7 +150,7 @@ export const Supports = Schema.TaggedStruct("Supports", {});
 /** A possibility is opened by a decision, block, primitive or feature. */
 export const EnabledBy = Schema.TaggedStruct("EnabledBy", {});
 
-export const Relation = Schema.Union([Uses, Realizes, AcceptedThrough, Governs, Triggers, Becomes, Conflicts, Supports, EnabledBy]);
+export const Relation = Schema.Union([Uses, Realizes, AcceptedThrough, Includes, Governs, Triggers, Becomes, Conflicts, Supports, EnabledBy]);
 export type Relation = typeof Relation.Type;
 
 /** A node with its id, as the graphs hold it. */

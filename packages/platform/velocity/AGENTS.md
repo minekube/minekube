@@ -7,8 +7,8 @@ Velocity's native API for proxy bundles.
 - **Layer:** 2, libraries. Runs on graaljs.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/sdk/velocity`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Core (`core`) (`packages/minekube`), JVM platform (`platformJvm`) (`packages/platform/jvm`), Velocity runtime (`velocityRuntime`) (`runtimes/velocity`), Platform types (`platformTypes`) (`packages/types/paper`, `packages/types/minestom`, `packages/types/velocity`, `packages/types/minecraft`). Anything else is a change to the graph first.
-- **Used by:** Examples (`examples`), Entry (`entry`).
-- **Serves:** Route players (`routePlayers`), Stay connected (`stayConnected`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
+- **Used by:** Entry (`entry`).
+- **Serves:** Route players (`routePlayers`), Stay connected (`stayConnected`), Minekube as a service (`minekubeService`).
 - **Status:** waits on What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions

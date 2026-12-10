@@ -7,8 +7,8 @@ Minecraft in the browser from Mojang's own assets.
 - **Layer:** 2, libraries. Runs on browser.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/sdk/view`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** nothing of ours. Anything else is a change to the graph first.
-- **Used by:** Dashboard (`dashboard`), minekube.com (`website`).
-- **Serves:** Live view and recordings (`liveView`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
+- **Used by:** Dashboard (`dashboard`).
+- **Serves:** Live view and recordings (`liveView`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Status:** buildable now.
 
 ## Decisions

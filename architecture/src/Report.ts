@@ -39,7 +39,7 @@ export const Summary = Schema.Struct({
 });
 export type Summary = typeof Summary.Type;
 
-const tags: ReadonlyArray<Model.Tag> = ["Principle", "Decision", "Primitive", "Block", "Feature", "Retired", "Finding", "Possibility"];
+const tags: ReadonlyArray<Model.Tag> = ["Principle", "Decision", "Primitive", "Block", "Feature", "Retired", "Finding", "Possibility", "Milestone"];
 
 /** Everything a reader wants first: counts, what can be built now in order, what waits on which decision. */
 export const summary = (architecture: Architecture): Summary => {
