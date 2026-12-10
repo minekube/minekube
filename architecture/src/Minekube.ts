@@ -15,10 +15,16 @@ export const minekube = Architecture.make({
   oldTree: OldTree,
   nodes: {
     // Principles: settled, every decision is checked against them (docs/philosophy.md of the old tree, AGENTS.md).
+    commonsNotGatekeeper: {
+      _tag: "Principle",
+      title: "A commons, not a gatekeeper",
+      statement: "Minekube is an open way for anyone to build game platforms, not a platform that owns their players: build your own with it, or start on what Minekube runs and outgrow it without asking, paying or migrating. Minekube's own deployment is one among equals, with no power over the others.",
+      source: "user 2026-12-10",
+    },
     primitivesNotPolicy: {
       _tag: "Principle",
       title: "Primitives, not policy",
-      statement: "We guarantee what is hard alone and what everyone relies on: reachability, identity, boundaries, verified facts. Rules are each network's own code; a built-in rule is a default one can replace.",
+      statement: "We guarantee what is hard alone and what everyone relies on: reachability, identity, boundaries, verified facts. Rules are each domain's own code; a built-in rule is a default one can replace.",
       source: "philosophy 1",
     },
     nativePlatformApi: {

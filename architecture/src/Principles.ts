@@ -90,6 +90,7 @@ const networksAreDomains: Law = {
 };
 
 export const principleLaws: PrincipleLaws<typeof minekube.nodes> = {
+  commonsNotGatekeeper: "review",
   primitivesNotPolicy,
   nativePlatformApi: "review",
   everythingIsEffectCode: "review",
