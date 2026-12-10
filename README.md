@@ -7,7 +7,7 @@
 **The open way to build game platforms.**<br>
 Build Minecraft servers, games and whole platforms that players join by your domain. Change them live, run them anywhere, and keep the plugins you already use.
 
-[What we stand for](#what-we-stand-for) · [The web, for games](#the-web-for-games) · [What you can build](#what-you-can-build) · [How a player gets in](#how-a-player-gets-in) · [Security](#secure-by-design) · [Start small, outgrow us](#start-small-outgrow-us) · [Coding agents](#made-for-coding-agents) · [How you write it](#how-you-write-it) · [Architecture](#an-architecture-you-can-run)
+[Why](#what-we-stand-for) · [The web, for games](#the-web-for-games) · [Build](#what-you-can-build) · [Start small](#start-small-outgrow-us) · [How it works](#how-a-player-gets-in) · [Security](#secure-by-design) · [Agents](#made-for-coding-agents) · [Code](#how-you-write-it) · [Architecture](#an-architecture-you-can-run)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-35efd0.svg)](LICENSE)
 
@@ -38,64 +38,35 @@ The web became the easiest place to build because of a few ideas: addresses anyo
 | Hot module reload | Save, and the running server swaps the code while players stay |
 | Types for every browser API | Types generated from Paper's, Minestom's, Velocity's and the client's own jars |
 | CDNs and edges | Edges anywhere that route by name and never read what players type |
-| APIs and SaaS | Services at HTTPS URLs, and features you subscribe to that arrive on your servers as bundles |
-| Deploys, previews and rollbacks | Releases by content hash, a canary on one server, a rollback in one step |
-| Headless browsers for tests and scraping | Hosted Minecraft clients, many at once, for tests, bots and cameras |
-| DevTools and observability | Every message and state, live or recorded, for people and agents; OpenTelemetry from edge to bundle |
-| Watching in a browser tab | Live view and recordings of a world, rendered in the browser from Mojang's own assets |
+| APIs you subscribe to | Services at HTTPS URLs, and features that arrive on your servers as bundles |
+| Deploys and rollbacks | Releases by content hash, a canary on one server, a rollback in one step |
+| Headless browsers | Hosted Minecraft clients, many at once, for tests, bots and cameras |
+| DevTools in a tab | Every message and state, live or recorded, traces from edge to bundle, and a world watched in the browser |
 
 ## What you can build
 
-- **Server-side games** on Paper or Minestom: minigames, an SMP that grows a plugin at a time, a server with a hundred arenas.
-- **Servers as code:** a server's version, Java plugins, settings and lifecycle, declared, reviewed and rolled out like any other code.
-- **Client mods that come with the server,** the way a page brings its scripts, and the player's own tools that come with the player.
-- **Routing and networks:** a router that only answers where a connection goes, a lobby that passes players on by transfer, or a Velocity proxy that holds them.
-- **Services** that other games call or subscribe to: friends, parties, matchmaking, storage, on a node or on Cloudflare Workers.
-- **Players that are programs:** test players in CI, bots and AI players, cameras that film a world for the browser.
-- **Hosts and whole platforms:** a host on your machine, your cluster or a provider's API, your own edges, or the entire stack.
+<table>
+<tr>
+<td width="33%" valign="top"><b>Games</b><br>Minigames, an SMP that grows a plugin at a time, a server with a hundred arenas, on Paper or Minestom.</td>
+<td width="33%" valign="top"><b>Servers as code</b><br>Version, Java plugins, settings and lifecycle, reviewed and rolled out like any other code.</td>
+<td width="33%" valign="top"><b>Client mods</b><br>Code that comes with the server, the way a page brings its scripts, and tools that come with the player.</td>
+</tr>
+<tr>
+<td width="33%" valign="top"><b>Routing</b><br>A router that only answers, a lobby that passes players on, or a proxy that holds them.</td>
+<td width="33%" valign="top"><b>Services</b><br>Friends, parties, matchmaking, storage, for your games and anyone who subscribes.</td>
+<td width="33%" valign="top"><b>Players that are programs</b><br>Test players in CI, bots and AI players, cameras that film a world.</td>
+</tr>
+</table>
 
-## How a player gets in
-
-```mermaid
-flowchart LR
-  client(["Minecraft client<br/>types arena.example.net"])
-  dns[("DNS<br/>CNAME &lt;key&gt;.&lt;edge domain&gt;")]
-  edge["Edge<br/>reads the name,<br/>forwards bytes unread"]
-  router["Your router (optional)<br/>route(handshake) → server"]
-  server["Your server<br/>Paper + Minekube runtime"]
-
-  client -. resolves .-> dns
-  client -- TCP --> edge
-  edge -. asks once, caches .-> router
-  edge -- "iroh · PROXY v2" --> server
-```
-
-1. **Your domain holds your key.** One DNS record points at an edge, and your domain's key is the first label of the target. Whoever owns the domain owns the game, and a forgotten record cannot be taken over.
-2. **The edge only forwards.** It reads the hostname from Minecraft's first packet and passes every byte on unread over [iroh](https://iroh.computer) to your server. Because no edge sees what players type, any edge can serve any domain: Minekube's, someone else's, or your own. DNS decides.
-3. **Your server proves it may serve.** Its key carries a chain anyone can check: your domain delegated to a host, and the host vouched for the server it started. Nobody approves servers one by one, and a stolen server key is worth minutes.
-4. **Routing is yours.** A router answers where a connection goes and never carries a byte. Any server can pass a player on with Minecraft's own transfer, and a proxy can hold players across switches. Pick what fits.
-
-## Secure by design
-
-Security is not a layer on top. It follows from how the parts are built.
-
-- **Keys, not passwords.** Every server, host, edge, service and developer has its own Ed25519 key, made where it is used and never sent anywhere. There are no shared secrets (a proxy proves itself with a capability, not Velocity's forwarding secret) and no static tokens.
-- **Capabilities, not accounts.** Permission is a signed token: your domain's key grants exactly what it means to, anyone can narrow it further offline, and anyone can check it without asking a server. Working tokens live for minutes and are bound to the key that holds them; longer delegations can be taken back at any time.
-- **Encrypted on every hop.** In online mode, Minecraft's own encryption runs from the player's client to your server, and edges only pass it through. Between edge and server every byte travels in iroh's QUIC, encrypted and authenticated by keys. Calls between services are TLS to the service itself, with every request signed (RFC 9421).
-- **Boundaries that hold whatever the code does.** Bundles you did not choose yourself run sandboxed, with only the methods their permissions allow and a watchdog over their time. Instances run in the isolation class their host picks, from a container to a microVM.
-- **Private by default.** Edges never see what players type. Telemetry goes to your own collector, never to Minekube, and it records a client's network, never its full address.
-
-| If… | then… |
-|---|---|
-| someone watches an edge | they see a hostname; the game itself goes on unread |
-| a DNS record is forgotten | it names your key, so nobody else can serve under it |
-| a server's key is stolen | it is worthless within minutes, because its host stops vouching for it |
-| a host is compromised | your domain takes its delegation back with a signed block list |
-| a bundle you subscribed to wants more | it gets nothing until you agree to the new permissions |
-| a release is broken | it runs on one server first and rolls back on errors, blocked until the next |
-| someone floods an edge | limits per address and per domain hold it back, set by whoever runs that edge |
+And above all of it: **hosts and whole platforms**, on your machine, your cluster, a provider's API, or the entire stack.
 
 ## Start small, outgrow us
+
+```sh
+mk init arena    # a game, its stack, its tests, and a skill for your agent
+mk dev           # live on your laptop at arena.g.minekube.net, reloaded on save
+mk deploy        # always on: your machine, your cluster, or a server you already have
+```
 
 Every step uses the same keys, the same code and the same contracts. Moving up never means starting over.
 
@@ -108,6 +79,51 @@ Every step uses the same keys, the same code and the same contracts. Moving up n
 | **Your own platform** | the whole stack, forked or as it is | nothing, and others still reach you by domain |
 
 Hosting is a role, not our program. Anyone can write a host on a provider's API and vouch for the servers it starts. How strongly instances are isolated (not at all, a container, gVisor, a microVM) is the host operator's choice, never ours.
+
+## How a player gets in
+
+```mermaid
+flowchart LR
+  classDef ours fill:#35efd0,stroke:#35efd0,color:#0b1b19
+  classDef yours fill:#c9faf1,stroke:#35efd0,color:#0b1b19
+  client(["Minecraft client<br/>types arena.example.net"])
+  dns[("DNS<br/>CNAME &lt;key&gt;.&lt;edge domain&gt;")]
+  edge["Edge<br/>reads the name,<br/>forwards bytes unread"]
+  router["Your router (optional)<br/>route(handshake) → server"]
+  server["Your server<br/>Paper + Minekube runtime"]
+
+  client -. resolves .-> dns
+  client -- TCP --> edge
+  edge -. asks once, caches .-> router
+  edge -- "iroh · PROXY v2" --> server
+  class edge ours
+  class router,server yours
+```
+
+1. **Your domain holds your key.** One DNS record points at an edge, and your domain's key is the first label of the target. Whoever owns the domain owns the game, and a forgotten record cannot be taken over.
+2. **The edge only forwards.** It reads the hostname from Minecraft's first packet and passes every byte on unread over [iroh](https://iroh.computer) to your server. Because no edge sees what players type, any edge can serve any domain: Minekube's, someone else's, or your own. DNS decides.
+3. **Your server proves it may serve.** Its key carries a chain anyone can check: your domain delegated to a host, and the host vouched for the server it started. Nobody approves servers one by one, and a stolen server key is worth minutes.
+4. **Routing is yours.** A router answers where a connection goes and never carries a byte. Any server can pass a player on with Minecraft's own transfer, and a proxy can hold players across switches. Pick what fits.
+
+## Secure by design
+
+Security is not a layer on top. It follows from how the parts are built.
+
+- **Keys, not passwords.** Every server, host, edge and developer has its own Ed25519 key, made where it is used. No shared secrets, no static tokens.
+- **Capabilities, not accounts.** Your domain's key signs exactly what it grants. Anyone can narrow a grant offline and check it without asking a server. Working tokens live minutes; longer delegations can be taken back.
+- **Encrypted on every hop.** Minecraft's own encryption runs from client to server in online mode, edge to server is iroh's QUIC, and services speak TLS with every request signed (RFC 9421).
+- **Boundaries that hold.** Bundles you did not choose run sandboxed, with only the methods their permissions allow. Instances run in the isolation class their host picks.
+- **Private by default.** Edges never see what players type. Telemetry goes to your own collector and never stores a full address.
+
+| If… | then… |
+|---|---|
+| someone watches an edge | they see a hostname; the game itself goes on unread |
+| a DNS record is forgotten | it names your key, so nobody else can serve under it |
+| a server's key is stolen | it is worthless within minutes, because its host stops vouching for it |
+| a host is compromised | your domain takes its delegation back with a signed block list |
+| a bundle you subscribed to wants more | it gets nothing until you agree to the new permissions |
+| a release is broken | it runs on one server first and rolls back on errors, blocked until the next |
+| someone floods an edge | limits per address and per domain hold it back, set by whoever runs that edge |
 
 ## Made for coding agents
 
@@ -123,20 +139,7 @@ More and more game code is written with agents. Minekube is built so an agent ca
 
 The code is TypeScript with [Effect](https://effect.website): the glue between everything, as on the web, and the language agents write best when every error and dependency is in the types. Around your server and the Java plugins on it, the same code sets the server up, adds the game's rules, routes players and runs hosts, with types, tests and a reload in a moment. The same core, `minekube`, runs everywhere; only the platform packages differ.
 
-```mermaid
-block-beta
-  columns 6
-  title["One Effect codebase, wherever it runs"]:6
-  paper["GraalJS in<br/>Paper · Minestom"] velocity["GraalJS in<br/>Velocity"] fabric["GraalJS in the<br/>Fabric client"] bun["Bun"] workers["Cloudflare<br/>Workers"] browser["Browser"]
-  games["Game bundles<br/>main · bootstrap"] proxies["Proxy bundles<br/>routing that<br/>holds players"] clients["Client bundles<br/>player bundles<br/>bots · cameras"] programs["Setup programs<br/>routers · services<br/>host agent · mk CLI<br/>tests"] edgeapps["Services<br/>routers<br/>tests in workerd"] web["Dashboard<br/>live view<br/>renderer"]
-  rust["Underneath, in Rust and not Effect: mk node (edge, iroh, blobs, gossip) and the JVM connector"]:6
-  classDef title fill:#35efd0,stroke:#35efd0,color:#0b1b19,font-weight:bold
-  classDef runtime fill:#c9faf1,stroke:#35efd0,color:#0b1b19,font-weight:bold
-  classDef base fill:#eeeeee,stroke:#bbbbbb,color:#333333
-  class title title
-  class paper,velocity,fabric,bun,workers,browser runtime
-  class rust base
-```
+<p align="center"><img src=".github/assets/runtimes.svg" width="860" alt="One Effect codebase, wherever it runs: game bundles in GraalJS on Paper and Minestom, proxy bundles on Velocity, client, player and bot bundles in the Fabric client; setup programs, routers, services, the host agent, the mk CLI and tests in Bun; services, routers and tests on Cloudflare Workers; the dashboard, live view and renderer in the browser. Underneath, in Rust and not Effect: mk node and the JVM connector."></p>
 
 The code below shows the shape the SDKs are taking.
 
@@ -158,37 +161,15 @@ const duel = (a: Player, b: Player) =>
 
 Save the file, and the running server swaps the code. Nobody reconnects.
 
-- **The platform's API is the contract.** You call Paper, Minestom, Velocity and the Minecraft client directly, through types generated from their jars. There is no wrapper to learn and none to wait for.
-- **Everything is [Effect](https://effect.website).** Games, services, the CLI and hosts are Effect programs: typed errors, resources in scopes, a clock you can script in tests, and traces for free.
-- **Live, and never forced into a shape.** Bundles come and go in a running server like plugins. Matches start and end inside it. An SMP with twenty extensions and a 1v1 server with a hundred arenas are the same thing. Java plugins and servers you already have are welcome too.
-- **Tests without a server.** A game's rules are plain Effect code that runs in Bun with a scripted clock, and its stories replay what players did.
+- **The platform's API is the contract.** Paper, Minestom, Velocity and the client, called directly with their own names. No wrapper to learn, none to wait for.
+- **Never forced into a shape.** Bundles come and go in a running server like plugins, and matches start and end inside it. An SMP with twenty extensions and a 1v1 server with a hundred arenas are the same thing.
+- **Tests without a server.** Rules are plain Effect code that runs in Bun with a scripted clock, and stories replay what players did.
 
 ## The layers
 
 Each layer builds only on those below it. Everything above the primitives is optional, and everything at the top is anyone's.
 
-```mermaid
-block-beta
-  columns 6
-  t4["4 · Deployments: yours, and Minekube's as one among equals"]:6
-  yours["Your stack<br/>games · routers · services"]:2
-  stack["Minekube's stack<br/>entry · hub · website"]:2
-  examples["Examples to copy"]:2
-  t3["3 · Services: HTTPS URLs with RPC contracts, on a node or on Workers"]:6
-  iam["iam<br/>Mojang · OIDC"] hosting["Hosting"] subdomains["Subdomains"] storage["Storage"] parties["Parties"] tools["mk CLI<br/>Dashboard"]
-  t2["2 · SDKs"]:6
-  core["minekube core<br/>bundles · capabilities<br/>releases · transfer"]:2
-  platforms["One package per platform<br/>Paper · Minestom<br/>Velocity · Client"]:2
-  types["Generated types<br/>from the jars"] alchemy["Alchemy<br/>resources"]
-  t1["1 · Data path and runtimes"]:6
-  node["mk node (Rust)<br/>edge · iroh<br/>blobs · gossip"]:2
-  runtimes["Runtimes (GraalJS)<br/>Paper · Minestom<br/>Velocity · Fabric"]:2
-  host["Host agent<br/>isolation classes"] rollout["Rollout<br/>canary · rollback"]
-  t0["0 · Primitives"]:6
-  key["Key"] connection["Connection"] domain["Domain"] capability["Capability"] edge["Edge"] bundle["Bundle"]
-  classDef title fill:#35efd0,stroke:#35efd0,color:#0b1b19,font-weight:bold
-  class t4,t3,t2,t1,t0 title
-```
+<p align="center"><img src=".github/assets/layers.svg" width="860" alt="Five layers. 4 Deployments: your stack, Minekube's stack, examples. 3 Services: iam, hosting, subdomains, storage, parties, the mk CLI and dashboard. 2 SDKs: the minekube core, one package per platform, generated types, Alchemy resources. 1 Data path and runtimes: mk node in Rust, the GraalJS runtimes, the host agent, rollout. 0 Primitives: key, connection, domain, capability, edge, bundle."></p>
 
 Only the edge's handshake reader, the runtimes and the platform packages know Minecraft, and Minecraft is where we start, not a limit. Another game is another reader, runtime and platform package on the same layers. Everything also shows up in OpenTelemetry, in your own collector: one trace per player session, every round linked to its players, and bytes counted per domain.
 
