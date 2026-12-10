@@ -8,7 +8,7 @@ Minekube's lobby: a game on the same SDKs, part of our stack.
 - **May use only:** Minestom platform (`platformMinestom`) (`packages/platform/minestom`), Transfer (`transfer`) (`packages/minekube/src/Transfer.ts`), IAM (`iam`) (`services/iam`), Presence (`presence`) (`packages/minekube/src/Presence.ts`), Parties (`parties`) (`services/parties`). Anything else is a change to the graph first.
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
-- **Status:** waits on How does a server without a host agent (a bought one, any image) become its domain's? (`serverJoin`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** waits on How does a server without a host agent (a bought one, any image) become its domain's? (`serverJoin`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`), What does the edge write on a stream before the player's bytes? (`streamPreamble`).
 
 ## Decisions
 

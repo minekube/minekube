@@ -9,7 +9,7 @@ The config surface: games, domains, hosts and grants as Alchemy resources, read 
 - **May use only:** Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), Bundle (`bundle`) (a primitive), Domain (`domain`) (a primitive). Anything else is a change to the graph first.
 - **Used by:** mk (`cli`), Minekube's stack (`minekubeDeployment`), Examples (`examples`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Status:** waits on How does a stack name a bundle and its entries (main, bootstrap), instead of paths as strings? (`bundleEntries`), What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`).
+- **Status:** waits on How does a stack name a bundle and its entries (main, bootstrap), instead of paths as strings? (`bundleEntries`), What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`), What does the edge write on a stream before the player's bytes? (`streamPreamble`).
 
 ## Decisions
 

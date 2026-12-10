@@ -147,7 +147,7 @@ export const minekube = Architecture.make({
       _tag: "Block",
       layer: 1,
       title: "Rust core",
-      what: "What node, the JVM connector and TypeScript share: the edge's wire protocol (the Minecraft handshake, TLS's SNI, the stream preamble), domain resolution, and capabilities on biscuit-auth with our rules in one place (endpoint binding, the transfer block's player check, sealing, parse limits, never deciding on appended facts); the capability part also builds as WASM (wasm-bindgen, target web) for Bun and Workers.",
+      what: "What node, the JVM connector and TypeScript share: the edge's wire protocol (the Minecraft handshake, TLS's SNI, the stream preamble), the record each connection leaves for telemetry, domain resolution, and capabilities on biscuit-auth with our rules in one place (endpoint binding, the transfer block's player check, sealing, parse limits, never deciding on appended facts); the capability part also builds as WASM (wasm-bindgen, target web) for Bun and Workers.",
       runs: ["rust", ts, "workers"],
       origin: { _tag: "Old", change: "rework", paths: ["packages/connect/connect-wire"] }, at: ["crates/minekube"],
     },
@@ -379,6 +379,7 @@ export const minekube = Architecture.make({
     dashboardFeature: { _tag: "Feature", title: "Dashboard", story: "Operators and developers see their names, hosts and games in the browser." },
     minekubeService: { _tag: "Feature", title: "Minekube as a service", story: "Minekube runs its instance for everyone who does not want to run their own." },
     docs: { _tag: "Feature", title: "Docs and examples", story: "Developers learn from the website, the docs and examples to copy; every feature has a page that says it covers it." },
+    observability: { _tag: "Feature", title: "See what happens", story: "An operator follows a player's connection from edge to node, server and bundle as one trace, and sees how many bytes and packets each domain moves, from where and why: in the collector they name, by the OTLP standard, not through a surface of ours." },
     strictChecks: { _tag: "Feature", title: "Strict checks", story: "A game's project lints and type checks the way Minekube's code does." },
 
     // Decisions, settled.
@@ -839,6 +840,30 @@ export const minekube = Architecture.make({
       source: "user 2026-12-10",
     },
 
+    telemetry: {
+      _tag: "Decision",
+      question: "How does every part show what it does, how fast, and how many bytes each domain moves?",
+      options: {
+        otel: { title: "OpenTelemetry everywhere, by OTLP to the collector each operator names in the standard OTEL_* variables, none by default and never to Minekube from others' machines: Effect programs and bundles through effect/observability, with the trace context in every RPC message and HTTP call (W3C traceparent); Rust through tracing and opentelemetry-otlp, with iroh's own metrics bridged; the runtimes' own spans for load, swap and bootstrap and tick time per bundle; a player's journey one trace, its context carried from the edge on the stream and in the transfer cookie. Edge and node leave one record per connection when it closes (domain, bytes and packets each way, duration, protocol version, outcome, the client's network as prefix and ASN, never the full address), aggregated afterwards; metrics keep few labels (edge, node, outcome) and domains stay in the records. Mitigations come after, from the data." },
+        prometheus: { title: "Prometheus metrics only", tradeoff: "No trace across processes; a scrape per machine." },
+        countersPerDomain: { title: "Counters labelled by domain", tradeoff: "A series per domain on every edge: cost grows with every domain." },
+        vendorSdk: { title: "A vendor's SDK (Sentry, Datadog)", tradeoff: "Every operator tied to one vendor." },
+      },
+      selected: { option: "otel", why: "One standard across Effect, Rust, the JVM and Workers; Effect exports OTLP itself; records per connection answer questions nobody asked yet (who moves how much, from where, why), which abuse rules are later written from.", settled: true },
+      source: "user 2026-12-10",
+    },
+    streamPreamble: {
+      _tag: "Decision",
+      question: "What does the edge write on a stream before the player's bytes?",
+      options: {
+        proxyV2: { title: "The PROXY protocol v2 header (HAProxy's standard): the client's address, the hostname as its AUTHORITY TLV, the trace context in a TLV of our range (0xE0 to 0xEF); then every byte the client sent, the handshake included, so a server reads the header itself as Paper and Velocity do natively" },
+        own: { title: "Our own preamble, as the old tree: a length, a version, the address, host, network and the handshake bytes", tradeoff: "A format of our own that every connector parses, where a standard one exists and the servers already read it." },
+      },
+      selected: { option: "proxyV2", why: "Proposed: standards first; the connector no longer parses, it passes bytes, and the server learns the client's address the way it already knows.", settled: false },
+      revisitWhen: "A learning test shows Paper or Velocity drop TLVs or refuse a header on a stream that is not TCP.",
+      source: "user 2026-12-10",
+    },
+
     // Decisions still open.
     routerProtocol: {
       _tag: "Decision",
@@ -983,6 +1008,8 @@ export const minekube = Architecture.make({
     irohNoAuthorization: { _tag: "Finding", claim: "iroh has no authorization model: tickets hold addresses, the after_handshake hook and AccessLimit allow or deny an EndpointId, iroh-services revokes only by short lifetimes.", evidence: { _tag: "Read", where: "iroh-util access_limit.rs, iroh-services caps.rs" }, date: "2026-12-09" },
     keyFitsLabel: { _tag: "Finding", claim: "A z32 key is 52 characters and a DNS label may have 63, so a key is the first label of a CNAME or SRV target.", evidence: { _tag: "Documented", url: "https://www.rfc-editor.org/rfc/rfc1035" }, date: "2026-12-09" },
     atprotoHandles: { _tag: "Finding", claim: "atproto binds a handle to an identity by a _atproto TXT record or /.well-known, checked back from the identity: a standard for name to key without DNSSEC.", evidence: { _tag: "Documented", url: "https://atproto.com/specs/handle" }, date: "2026-12-09" },
+    effectOtlp: { _tag: "Finding", claim: "Effect 4.2.1 exports traces, metrics and logs by OTLP itself (effect/observability, no OpenTelemetry SDK), forwards browsers' exports (OtlpProxy), offers Prometheus metrics, and its RPC messages carry traceId and spanId.", evidence: { _tag: "Read", where: "effect 4.2.1, observability/ and rpc/RpcMessage.ts" }, date: "2026-12-10" },
+    oldPreamble: { _tag: "Finding", claim: "The old relay wrote a preamble of its own (length, version, client address, host, network, the handshake bytes) under the ALPN minekube/play/0, which the connector parsed before passing bytes on.", evidence: { _tag: "Read", where: "the old tree, packages/connect/connect-wire/src/preamble.rs" }, date: "2026-12-10" },
     transferAfterLogin: { _tag: "Finding", claim: "Minecraft's Transfer packet exists only in the configuration and play states, after login, so an edge that only forwards cannot send one; a transfer names a host and port, which the client resolves and dials anew.", evidence: { _tag: "Documented", url: "https://minecraft.wiki/w/Java_Edition_protocol/Packets" }, date: "2026-12-10" },
     encryptedAfterLogin: { _tag: "Finding", claim: "After login a Minecraft connection is encrypted between the client and the server that logged it in, so a forwarder cannot move the player.", evidence: { _tag: "Documented", url: "https://minecraft.wiki/w/Java_Edition_protocol/Encryption" }, date: "2026-12-09" },
     workersNoUdp: { _tag: "Finding", claim: "Workers open TCP sockets but no UDP, so they cannot speak iroh; a browser reaches iroh only through a relay.", evidence: { _tag: "Documented", url: "https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/" }, date: "2026-12-09" },
@@ -1034,6 +1061,8 @@ export const minekube = Architecture.make({
     pluginsByHash: { _tag: "Possibility", title: "Plugins by hash", story: "A release names Java plugins from Hangar or Modrinth by hash, fetched and cached as a platform is.", waitsFor: "Operators asking for it." },
     warmWorlds: { _tag: "Possibility", title: "Warm worlds for matches", story: "The SDK keeps worlds from assets ready, so a match starts without loading one on the tick.", waitsFor: "A measurement of what creating a world costs on Paper." },
     typedServerSettings: { _tag: "Possibility", title: "Typed server settings", story: "The type generator emits Schemas for a platform's configuration, so a setup program writes it typed.", waitsFor: "A check that Paper's configuration classes are readable from its jar." },
+    abuseFromData: { _tag: "Possibility", title: "Abuse rules from data", story: "An edge's operator writes limits from the connection records they collected: which domains, networks and patterns cost what.", waitsFor: "Records from real traffic." },
+    localTraces: { _tag: "Possibility", title: "Traces while developing", story: "mk dev shows a game's traces and the connection records locally, with the same OTLP the operators use." },
     edgeOnlyMachines: { _tag: "Possibility", title: "Machines that only run an edge", story: "An edge machine needs the Rust binary alone, no Bun and no JVM." },
 
     // Retired concepts of the old tree.
@@ -1126,6 +1155,7 @@ export const minekube = Architecture.make({
     docs: ["website", "examples"],
     strictChecks: ["lint"],
     stayConnected: ["rollout", "entry", "transfer", "platformVelocity", "runtimeCore", "forwarding"],
+    observability: ["node", "rustCore", "jvmConnector", "runtimeCore", "core"],
     playerBundles: ["fabricRuntime", "permissions", "transfer", "rollout"],
   },
 
@@ -1134,6 +1164,8 @@ export const minekube = Architecture.make({
     joinByDomain: ["hostAgent", "fabricRuntime"],
   },
   governs: {
+    telemetry: ["node", "rustCore", "jvmConnector", "runtimeCore", "core", "hostAgent"],
+    streamPreamble: ["rustCore", "node", "jvmConnector"],
     instanceBoundary: ["hostAgent"],
     instancePrograms: ["hostAgent", "cli"],
     serverAsCode: ["release", "rollout", "runtimeCore", "hostAgent"],
@@ -1200,6 +1232,8 @@ export const minekube = Architecture.make({
   conflicts: [
   ],
   supports: {
+    effectOtlp: ["telemetry"],
+    oldPreamble: ["streamPreamble"],
     transferAfterLogin: ["edgeTerminates", "domainKeys", "routerProtocol"],
     paperclipPatches: ["instancePrograms"],
     paperBootstrapRegistries: ["serverAsCode", "runtimeCore"],
@@ -1249,6 +1283,8 @@ export const minekube = Architecture.make({
     alchemyConfigOnly: ["alchemy", "alchemyConfig"],
   },
   enabledBy: {
+    abuseFromData: ["telemetry", "edgeAbuse"],
+    localTraces: ["telemetry", "cli"],
     botPlayers: ["instancePrograms", "fabricRuntime"],
     cameras: ["instancePrograms", "renderer"],
     clientsOverIroh: ["instancePrograms", "node"],

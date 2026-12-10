@@ -9,7 +9,7 @@ Lint rules for bundles: Java.type at top level, no package objects.
 - **May use only:** Core (`core`) (`packages/minekube`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Strict checks (`strictChecks`).
-- **Status:** buildable now.
+- **Status:** waits on What does the edge write on a stream before the player's bytes? (`streamPreamble`).
 
 ## Decisions
 

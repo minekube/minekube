@@ -9,7 +9,7 @@ The CLI: dev servers, hot reload, deploys; it calls services and nothing else.
 - **May use only:** mk node (`node`) (`crates/node`), Alchemy config (`alchemy`) (`packages/alchemy`), Core (`core`) (`packages/minekube`), Releases (`release`) (`packages/minekube/src/Release.ts`), IAM (`iam`) (`services/iam`), Hosting (`hosting`) (`services/hosting`), Subdomains (`subdomains`) (`services/subdomains`), Host agent (`hostAgent`) (`packages/host`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`).
-- **Status:** waits on How does a stack name a bundle and its entries (main, bootstrap), instead of paths as strings? (`bundleEntries`), What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`), How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), How does a server without a host agent (a bought one, any image) become its domain's? (`serverJoin`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** waits on How does a stack name a bundle and its entries (main, bootstrap), instead of paths as strings? (`bundleEntries`), What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`), How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), How does a server without a host agent (a bought one, any image) become its domain's? (`serverJoin`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`), What does the edge write on a stream before the player's bytes? (`streamPreamble`).
 
 ## Decisions
 
@@ -26,6 +26,7 @@ The CLI: dev servers, hot reload, deploys; it calls services and nothing else.
 
 ## Possibilities
 
+- Traces while developing: mk dev shows a game's traces and the connection records locally, with the same OTLP the operators use.
 - Players by code: Hosted clients play as bots or AI players, driven by client bundles.
 - Cameras: Hosted clients film a world for the live view and recordings.
 - Clients through their node: A hosted client reaches a domain over iroh through its host's node, without a public address.

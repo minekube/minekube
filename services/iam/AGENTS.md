@@ -9,7 +9,7 @@ Identity and access: who you are (a Minecraft login, an outside OIDC identity) a
 - **May use only:** Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), Mojang adapter (`mojangAdapter`) (`services/iam/src/Mojang.ts`), OIDC adapter (`oidcAdapter`) (`services/iam/src/Oidc.ts`), HTTP identity (`httpIdentity`) (`packages/minekube/src/HttpSignature.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
 - **Used by:** Hub (`hub`), Dashboard (`dashboard`), mk (`cli`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
-- **Status:** buildable now.
+- **Status:** waits on What does the edge write on a stream before the player's bytes? (`streamPreamble`).
 
 ## Decisions
 

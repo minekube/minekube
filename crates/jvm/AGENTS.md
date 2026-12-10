@@ -7,11 +7,13 @@ A game server's own iroh endpoint and key, loaded into its JVM as a native libra
 - **Origin:** reworked from the old tree at `3283cc0a`: `packages/connect/connector`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Key (`key`) (a primitive), Connection (`connection`) (a primitive), Rust core (`rustCore`) (`crates/minekube`), iroh-blobs (`blobs`) (the package `iroh-blobs`), iroh-gossip (`gossip`) (the package `iroh-gossip`). Anything else is a change to the graph first.
 - **Used by:** JVM platform (`platformJvm`), Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`).
-- **Serves:** Join by domain (`joinByDomain`), Paper games (`paperGames`), Minestom games (`minestomGames`), Route players (`routePlayers`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Many matches in one server (`manyMatches`), Servers one already has (`existingServers`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Status:** waits on How does a server without a host agent (a bought one, any image) become its domain's? (`serverJoin`).
+- **Serves:** Join by domain (`joinByDomain`), Paper games (`paperGames`), Minestom games (`minestomGames`), Route players (`routePlayers`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Many matches in one server (`manyMatches`), Servers one already has (`existingServers`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), See what happens (`observability`).
+- **Status:** waits on How does a server without a host agent (a bought one, any image) become its domain's? (`serverJoin`), What does the edge write on a stream before the player's bytes? (`streamPreamble`).
 
 ## Decisions
 
+- How does every part show what it does, how fast, and how many bytes each domain moves? (`telemetry`): OpenTelemetry everywhere, by OTLP to the collector each operator names in the standard OTEL_* variables, none by default and never to Minekube from others' machines: Effect programs and bundles through effect/observability, with the trace context in every RPC message and HTTP call (W3C traceparent); Rust through tracing and opentelemetry-otlp, with iroh's own metrics bridged; the runtimes' own spans for load, swap and bootstrap and tick time per bundle; a player's journey one trace, its context carried from the edge on the stream and in the transfer cookie. Edge and node leave one record per connection when it closes (domain, bytes and packets each way, duration, protocol version, outcome, the client's network as prefix and ASN, never the full address), aggregated afterwards; metrics keep few labels (edge, node, outcome) and domains stay in the records. Mitigations come after, from the data.
+- What does the edge write on a stream before the player's bytes? (`streamPreamble`): proposed: The PROXY protocol v2 header (HAProxy's standard): the client's address, the hostname as its AUTHORITY TLV, the trace context in a TLV of our range (0xE0 to 0xEF); then every byte the client sent, the handshake included, so a server reads the header itself as Paper and Velocity do natively
 - How does a server without a host agent (a bought one, any image) become its domain's? (`serverJoin`): open
 - How do programs talk to their mk node, and in which format do RPC groups travel? (`nodeProtocol`): JSON-RPC 2.0, one message per line, on the links that carry control: a program and its node over a Unix socket ($MINEKUBE_HOME/node.sock, 0600; a program registers by name and the node keeps its key and signs for it), and the JVM connector through one FFM function pair, while player bytes keep their raw path; calls to services are HTTPS through the node's proxy (rpcInsideHttpOutside); the contract is the RpcGroup, OpenRpc.fromRpcGroup describes it as OpenRPC and Rust's types are generated from that; Effect's extensions carry stream chunks, interrupts and pings, strict mode serves plain JSON-RPC peers.
 - How do two machines connect? (`iroh`): iroh: keys as addresses, QUIC, hole punching, relays as fallback.
@@ -19,6 +21,8 @@ A game server's own iroh endpoint and key, loaded into its JVM as a native libra
 
 ## Findings
 
+- Effect 4.2.1 exports traces, metrics and logs by OTLP itself (effect/observability, no OpenTelemetry SDK), forwards browsers' exports (OtlpProxy), offers Prometheus metrics, and its RPC messages carry traceId and spanId. (read in effect 4.2.1, observability/ and rpc/RpcMessage.ts, 2026-12-10)
+- The old relay wrote a preamble of its own (length, version, client address, host, network, the handshake bytes) under the ALPN minekube/play/0, which the connector parsed before passing bytes on. (read in the old tree, packages/connect/connect-wire/src/preamble.rs, 2026-12-10)
 - Bun's fetch over a Unix socket keeps the URL's host as Host, so a server on the socket can route by it. (tested, `architecture/evidence/BunUnixSocket.test.ts` "fetch over a Unix socket keeps the URL's host as Host", 2026-12-10)
 - postcard's wire format is stable since 1.0, positional and not self-describing: fields carry no names, so adding or reordering one breaks older peers. (https://postcard.jamesmunns.com/wire-format, 2026-12-10)
 - irpc defines a protocol as Rust enums, passes messages in process through channels without serializing, and between processes as postcard over QUIC; iroh-blobs and iroh-gossip expose their APIs with it. (https://github.com/n0-computer/irpc, 2026-12-10)
@@ -27,6 +31,8 @@ A game server's own iroh endpoint and key, loaded into its JVM as a native libra
 
 ## Possibilities
 
+- Abuse rules from data: An edge's operator writes limits from the connection records they collected: which domains, networks and patterns cost what. Waits for: Records from real traffic.
+- Traces while developing: mk dev shows a game's traces and the connection records locally, with the same OTLP the operators use.
 - Effect speaks irpc: With an Effect binding for irpc, Effect programs call iroh-blobs' and iroh-gossip's own APIs directly, without the node wrapping them; our own contracts stay JSON-RPC. Waits for: An Effect binding for irpc and postcard.
 - Share a dev server by iroh ticket: A developer hands someone a ticket and they join the dev server directly, no domain needed.
 - Browsers speak iroh: The relay-only WASM build of iroh lets a dashboard or web client reach nodes directly. Waits for: The build on npm.
