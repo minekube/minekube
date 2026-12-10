@@ -12,7 +12,7 @@
 - **May use only:** Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
 - **Used by:** Paper platform (`platformPaper`), Minestom platform (`platformMinestom`), Velocity platform (`platformVelocity`), Client platform (`platformClient`).
 - **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Route players (`routePlayers`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Real types (`realTypes`), Many matches in one server (`manyMatches`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Status:** buildable now.
+- **Status:** waits on What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 

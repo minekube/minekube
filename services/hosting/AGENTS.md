@@ -9,10 +9,11 @@ Which host runs which instance, by the grants hosts signed.
 - **May use only:** Host agent (`hostAgent`) (`packages/host`), Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), HTTP identity (`httpIdentity`) (`packages/minekube/src/HttpSignature.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
 - **Used by:** Dashboard (`dashboard`), mk (`cli`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
-- **Status:** buildable now.
+- **Status:** waits on What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`), How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 
+- What is a grant, who declares it, and what does it limit? (`grantShape`): open
 - How is our TypeScript written? (`useEffect`): With Effect everywhere: no async/await, no try/catch, no assertions; Schema, Layer, Scope.
 - Whose game servers does Minekube run? (`noUserServers`): No one's: servers run on hosts their developers own.
 - How is a service's durable state written: IAM, parties, subdomains, hosting? (`durableState`): @alchemy.run/domain: commands decided by aggregates into events, views, policies, stories and Verify.

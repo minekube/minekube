@@ -840,6 +840,65 @@ export const minekube = Architecture.make({
     },
 
     // Decisions still open.
+    routerProtocol: {
+      _tag: "Decision",
+      question: "How does a router without a proxy work: what it sees, what it answers, and who carries the bytes?",
+      options: {
+        redirect: { title: "The router answers, the edge connects: it is a service with one contract, route(handshake) to a target instance, a status answer or a refusal, each with a time to live; the edge asks it once per connection or uses its cached answer, then dials the target itself; it sees only the handshake (hostname, port, protocol version, intent, client IP by the PROXY protocol), runs wherever services run (beside a node or on Workers) and never carries bytes; a fallback in the release answers when it fails within its budget" },
+        splice: { title: "The router's node carries the connection: the edge dials the router's key, the router decides, its node opens a stream to the target and splices the two", tradeoff: "Every byte of a domain passes the router's machine, a hop and a bottleneck once servers spread over machines." },
+        rulesAsData: { title: "Rules as data in the release (hostnames, version ranges, weights, a fallback), evaluated by the edge", tradeoff: "No code: no load, no queues, nothing a rule language did not foresee; a second language beside Effect." },
+      },
+      selected: { option: "redirect", why: "Proposed: a router is one service contract and no new runtime; answers with a time to live make it as fast as data rules after the first connection, and Workers stay possible.", settled: false },
+      source: "user 2026-12-10",
+    },
+    serverJoin: {
+      _tag: "Decision",
+      question: "How does a server without a host agent (a bought one, any image) become its domain's?",
+      options: {
+        trustKey: { title: "The plugin shows its key on first start; the domain's owner signs a capability for it (a CLI command, the dashboard or the Alchemy stack), as one accepts an SSH host key" },
+        deviceFlow: { title: "The plugin shows a code and a link, the owner approves it where they are signed in, and the capability reaches the plugin's key: OAuth's device authorization grant (RFC 8628)", tradeoff: "Needs a place the owner signs in, and the plugin to poll it." },
+        declared: { title: "The server's key is declared in the domain's Alchemy stack", tradeoff: "Needs a deploy for every server, and the key copied out of a console first." },
+      },
+      source: "user 2026-12-10",
+    },
+    grantShape: {
+      _tag: "Decision",
+      question: "What is a grant, who declares it, and what does it limit?",
+      options: {
+        capability: { title: "A capability the host's key signs for a domain's key, its limits as facts (memory, instances, isolation classes, volumes, until when); declared in the host operator's stack, checked offline by the host" },
+        record: { title: "A record in the API that the host reads", tradeoff: "A second kind of permission beside capabilities, and the API in every check." },
+      },
+      source: "user 2026-12-10",
+    },
+    instanceResources: {
+      _tag: "Decision",
+      question: "What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it?",
+      options: {
+        memoryAndVolumes: { title: "Memory, CPU optional, named volumes per domain, as the old spec" },
+        memoryAndSnapshots: { title: "Memory, CPU optional, and state as snapshots in blobs: a world is saved to a hash on stop and restored from it on any host, the live directory only a cache", tradeoff: "A snapshot of a large world on every stop, and a lost host loses what came after the last one." },
+        kubernetesRequests: { title: "Requests and limits as Kubernetes", tradeoff: "Kubernetes terms on every host." },
+      },
+      source: "user 2026-12-10",
+    },
+    bundleEntries: {
+      _tag: "Decision",
+      question: "How does a stack name a bundle and its entries (main, bootstrap), instead of paths as strings?",
+      options: {
+        paths: { title: "Paths as strings in the resource, as Alchemy's Worker names its main", tradeoff: "A wrong path or a missing export shows only at build." },
+        packageExports: { title: "A bundle is a package: its entries are its package.json exports (\".\" for main, \"./bootstrap\"), and the stack names the package" },
+        bundleValue: { title: "A module exports a typed value naming its entries, and the stack imports it", tradeoff: "The stack's process loads the game's module, as the old PlanJava had to make inert." },
+      },
+      source: "user 2026-12-10",
+    },
+    setupApi: {
+      _tag: "Decision",
+      question: "What does an operator's setup program see and write, and how is it named in a stack?",
+      options: {
+        generatedFiles: { title: "The server's own files, written through Schemas the type generator makes from the platform, with the host's values (port, paths) as a service" },
+        platformApi: { title: "Only what the platform itself offers before start (Minestom's code, Paper's bootstrap), no files", tradeoff: "Paper reads much of its configuration from files only." },
+      },
+      source: "user 2026-12-10",
+    },
     playerFreedom: {
       _tag: "Decision",
       question: "Who decides where a player may go: the player, or the domain they are in?",
@@ -1079,6 +1138,12 @@ export const minekube = Architecture.make({
     serverAsCode: ["release", "rollout", "runtimeCore", "hostAgent"],
     javaPlugins: ["paperRuntime", "hostAgent"],
     routing: ["node", "entry", "transfer"],
+    routerProtocol: ["node", "entry"],
+    serverJoin: ["paperRuntime", "jvmConnector", "cli"],
+    grantShape: ["hostAgent", "hosting", "alchemy"],
+    instanceResources: ["hostAgent", "alchemy"],
+    bundleEntries: ["alchemy", "release"],
+    setupApi: ["hostAgent", "platformPaper", "typeGenerator"],
     testing: ["core", "alchemy", "lint", "examples"],
     jvmHostCode: ["platformJvm", "core", "runtimeCore"],
     nodeProtocol: ["node", "httpIdentity", "jvmConnector", "rustCore"],

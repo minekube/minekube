@@ -8,7 +8,7 @@ The runtime in the Minecraft client as a Fabric mod, the Minekube mod: loads the
 - **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`), Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
 - **Used by:** Client platform (`platformClient`).
 - **Serves:** Join by domain (`joinByDomain`), Client bundles (`clientBundles`), Hosted clients (`hostedClients`), Player bundles (`playerBundles`).
-- **Status:** buildable now.
+- **Status:** waits on What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 

@@ -8,7 +8,7 @@ The runtime as a Velocity plugin, for proxy bundles.
 - **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`), JVM connector (`jvmConnector`) (`crates/jvm`), Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
 - **Used by:** Velocity platform (`platformVelocity`).
 - **Serves:** Route players (`routePlayers`), Stay connected (`stayConnected`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Status:** buildable now.
+- **Status:** waits on How does a server without a host agent (a bought one, any image) become its domain's? (`serverJoin`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 

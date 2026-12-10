@@ -9,7 +9,7 @@ Starts instances of every kind (servers, proxies, clients, many at once) within 
 - **May use only:** Key (`key`) (a primitive), Capability (`capability`) (a primitive), Bundle (`bundle`) (a primitive), mk node (`node`) (`crates/node`). Anything else is a change to the graph first.
 - **Used by:** FreeTier policy (`freeTier`), Hosting (`hosting`), mk (`cli`).
 - **Serves:** Join by domain (`joinByDomain`), Hot reload (`hotReload`), Hosted clients (`hostedClients`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
-- **Status:** buildable now.
+- **Status:** waits on What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`), How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 
@@ -17,6 +17,9 @@ Starts instances of every kind (servers, proxies, clients, many at once) within 
 - How does a host get the program an instance runs, server or client? (`instancePrograms`): A description per platform as data (paper, minestom, velocity, gate, client): its source, which of its files may be shared, its start; the versions a runtime supports come from its release manifest; a request is resolved once to version, build and hash and kept so in the desired state; one base image per kind, the program mounted in; a client signs in offline, or with the player's own account only on the player's own host
 - Who shapes a server, and when does each part of what runs on it apply? (`serverAsCode`): By when a part applies: one setup program per instance, its operator's (an Effect program, the first process inside the boundary, whose scope starts the server and saves on release; the platform's default where none); any number of bundles side by side, each a main swapped live, an optional bootstrap on the platform's own bootstrap API and assets by hash; what a bundle needs of the server comes from its build
 - Do Java plugins and servers without a host agent have a place? (`javaPlugins`): Yes, as the operator's choice: the Minekube plugin joins any server one already has, from any host or image, beside its plugins; a host decides by its own policy whether it runs foreign JVM code; bundles are what we recommend, as the fastest way
+- What is a grant, who declares it, and what does it limit? (`grantShape`): open
+- What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`): open
+- What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`): open
 - How is our TypeScript written? (`useEffect`): With Effect everywhere: no async/await, no try/catch, no assertions; Schema, Layer, Scope.
 - Which JavaScript runtime and package manager for tools? (`useBun`): Bun.
 - Whose game servers does Minekube run? (`noUserServers`): No one's: servers run on hosts their developers own.

@@ -8,11 +8,12 @@ The runtime as a Paper plugin, the Minekube plugin: installed on any server one 
 - **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`), JVM connector (`jvmConnector`) (`crates/jvm`), Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
 - **Used by:** Paper platform (`platformPaper`).
 - **Serves:** Join by domain (`joinByDomain`), Paper games (`paperGames`), Many matches in one server (`manyMatches`), Servers one already has (`existingServers`), Docs and examples (`docs`).
-- **Status:** buildable now.
+- **Status:** waits on How does a server without a host agent (a bought one, any image) become its domain's? (`serverJoin`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 
 - Do Java plugins and servers without a host agent have a place? (`javaPlugins`): Yes, as the operator's choice: the Minekube plugin joins any server one already has, from any host or image, beside its plugins; a host decides by its own policy whether it runs foreign JVM code; bundles are what we recommend, as the fastest way
+- How does a server without a host agent (a bought one, any image) become its domain's? (`serverJoin`): open
 - What may the JVM side contain? (`mechanismOnly`): Mechanism only; features are bundles.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks. Files as Effect names its own: modules PascalCase in src, implementation camelCase in src/internal closed by exports, folders lowercase; a module's tests in test/, an Effect UI component's beside it by kind (.story, .scene, .play, .cases); each feature's acceptance in acceptance/<feature>.test.ts; nothing in the tree that no block places, and Layout checks all of it.
 
