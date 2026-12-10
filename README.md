@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src=".github/assets/logo.svg" width="88" alt="Minekube">
+<img src=".github/assets/logo.png" width="88" alt="Minekube">
 
 # Minekube
 
