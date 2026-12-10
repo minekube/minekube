@@ -4,8 +4,8 @@
 
 # Minekube
 
-**Everything web development gave developers, for games.**<br>
-An open toolkit for games, mods, clients and whole platforms, starting with Minecraft. Built from first principles: primitives, not opinions.
+**The open way to build game platforms.**<br>
+Write Minecraft games in TypeScript against the server's real API, run them anywhere, and let players join by your domain.
 
 [What we stand for](#what-we-stand-for) · [The web, for games](#the-web-for-games) · [What you can build](#what-you-can-build) · [How a player gets in](#how-a-player-gets-in) · [Start small, outgrow us](#start-small-outgrow-us) · [Architecture](#an-architecture-you-can-run)
 
@@ -25,6 +25,8 @@ Minekube is a **commons, not a gatekeeper**. It gives everyone the hard parts th
 - **Minekube's own deployment is one among equals.** Our hub and our features are built on the same public SDKs as yours. A gap we hit gets closed for everyone, and nothing we run has power over what you run.
 
 ## The web, for games
+
+**Everything web development gave developers, for games.** Minekube is an open toolkit for games, mods, clients and whole platforms, starting with Minecraft, built from first principles: primitives, not opinions.
 
 The web became the easiest place to build because of a few ideas: addresses anyone can type, code the server sends and the browser runs safely, instant reloads, types, tests, deploys you can roll back, and tools to see what happens. Minekube brings each of them to games.
 
