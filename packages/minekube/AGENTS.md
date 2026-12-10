@@ -9,7 +9,7 @@ What a bundle builds on anywhere, free of any runtime: Bundle, Mount, Recording,
 - **May use only:** Bundle (`bundle`) (a primitive), Rust core (`rustCore`) (`crates/minekube`). Anything else is a change to the graph first.
 - **Used by:** Paper platform (`platformPaper`), Minestom platform (`platformMinestom`), Velocity platform (`platformVelocity`), Client platform (`platformClient`), Lint rules (`lint`), mk (`cli`).
 - **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Route players (`routePlayers`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Hot reload (`hotReload`), Many matches in one server (`manyMatches`), Tests without a server (`storyTests`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Features as subscriptions (`serviceBundles`), Heavy work off the tick (`offTick`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), See what happens (`observability`), Strict checks (`strictChecks`).
-- **Status:** buildable now.
+- **Status:** waits on How does a server come to serve its domain, with a host agent or without one, and how does anyone see who vouches for it? (`serverJoin`).
 
 ## Decisions
 

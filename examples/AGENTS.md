@@ -8,7 +8,7 @@ Games and backends to copy.
 - **May use only:** Paper platform (`platformPaper`) (`packages/platform/paper`), Velocity platform (`platformVelocity`) (`packages/platform/velocity`), HTTP identity (`httpIdentity`) (`packages/minekube/src/HttpSignature.ts`), Alchemy config (`alchemy`) (`packages/alchemy`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Docs and examples (`docs`).
-- **Status:** waits on How does a stack name a bundle and its entries (main, bootstrap), instead of paths as strings? (`bundleEntries`), What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`), How does a server without a host agent (a bought one, any image) become its domain's? (`serverJoin`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** waits on How does a stack name a bundle and its entries (main, bootstrap), instead of paths as strings? (`bundleEntries`), What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`), How does a server come to serve its domain, with a host agent or without one, and how does anyone see who vouches for it? (`serverJoin`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 

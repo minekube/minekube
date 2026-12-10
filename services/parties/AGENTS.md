@@ -9,7 +9,7 @@ A party per key: an aggregate whose members are a view, and whose size limit is 
 - **May use only:** Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), HTTP identity (`httpIdentity`) (`packages/minekube/src/HttpSignature.ts`), Transfer (`transfer`) (`packages/minekube/src/Transfer.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
 - **Used by:** Hub (`hub`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Live from the laptop (`devLive`), Login by joining (`login`), Parties across networks (`partiesFeature`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
-- **Status:** buildable now.
+- **Status:** waits on How does a server come to serve its domain, with a host agent or without one, and how does anyone see who vouches for it? (`serverJoin`).
 
 ## Decisions
 

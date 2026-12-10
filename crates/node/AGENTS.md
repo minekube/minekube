@@ -8,7 +8,7 @@ One Rust binary per machine is its only way in: the data path (edge, relay, doma
 - **May use only:** Key (`key`) (a primitive), Connection (`connection`) (a primitive), Domain (`domain`) (a primitive), Edge (`edge`) (a primitive), Bundle (`bundle`) (a primitive), Rust core (`rustCore`) (`crates/minekube`), iroh-blobs (`blobs`) (the package `iroh-blobs`), iroh-gossip (`gossip`) (the package `iroh-gossip`). Anything else is a change to the graph first.
 - **Used by:** Host agent (`hostAgent`), mk (`cli`), Minekube's stack (`minekubeDeployment`), Storage (`storage`).
 - **Serves:** Join by domain (`joinByDomain`), Route players (`routePlayers`), Hot reload (`hotReload`), Hosted clients (`hostedClients`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Live view and recordings (`liveView`), Self-host the stack (`selfHost`), Federation (`federation`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`), See what happens (`observability`).
-- **Status:** waits on How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`).
+- **Status:** waits on How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), How does a server come to serve its domain, with a host agent or without one, and how does anyone see who vouches for it? (`serverJoin`).
 
 ## Decisions
 

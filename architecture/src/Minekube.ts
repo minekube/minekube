@@ -878,12 +878,14 @@ export const minekube = Architecture.make({
     },
     serverJoin: {
       _tag: "Decision",
-      question: "How does a server without a host agent (a bought one, any image) become its domain's?",
+      question: "How does a server come to serve its domain, with a host agent or without one, and how does anyone see who vouches for it?",
       options: {
-        trustKey: { title: "The plugin shows its key on first start; the domain's owner signs a capability for it (a CLI command, the dashboard or the Alchemy stack), as one accepts an SSH host key" },
-        deviceFlow: { title: "The plugin shows a code and a link, the owner approves it where they are signed in, and the capability reaches the plugin's key: OAuth's device authorization grant (RFC 8628)", tradeoff: "Needs a place the owner signs in, and the plugin to poll it." },
-        declared: { title: "The server's key is declared in the domain's Alchemy stack", tradeoff: "Needs a deploy for every server, and the key copied out of a console first." },
+        hostVouches: { title: "A chain anyone can check, as SPIFFE gives workloads identity: each server makes its own key inside its instance and keeps it there; the domain's key delegates once to the host's key (a long delegation, taken back by the domain's block list), and the host vouches for each server it starts with a short block bound to that server's key (minutes, renewed while it runs, signed by the host as a third-party block); a server without a host is the same chain one link shorter. The first trust in a host's or a lone server's key comes from whoever installed it: mk reads the key from the install it made; else the owner confirms the key, or approves it by OAuth's device flow (RFC 8628). Presence and telemetry show each server with its chain: domain, host, server" },
+        hostMakesKeys: { title: "The host makes its servers' keys, or derives them from its own, and hands them over", tradeoff: "Private keys travel or follow from the host's; nothing gained over vouching for a key made where it is used." },
+        perServer: { title: "The domain's owner trusts every server's key one by one", tradeoff: "A step for every server, and again for every instance that starts without its volume." },
+        declared: { title: "Server keys declared in the domain's Alchemy stack", tradeoff: "A deploy for every server, and the key copied out of a console first." },
       },
+      selected: { option: "hostVouches", why: "Proposed: the domain's owner decides once per host, not per server; a stolen server key is worth minutes; the chain says who runs what without a registry.", settled: false },
       source: "user 2026-12-10",
     },
     grantShape: {
@@ -1008,6 +1010,7 @@ export const minekube = Architecture.make({
     irohNoAuthorization: { _tag: "Finding", claim: "iroh has no authorization model: tickets hold addresses, the after_handshake hook and AccessLimit allow or deny an EndpointId, iroh-services revokes only by short lifetimes.", evidence: { _tag: "Read", where: "iroh-util access_limit.rs, iroh-services caps.rs" }, date: "2026-12-09" },
     keyFitsLabel: { _tag: "Finding", claim: "A z32 key is 52 characters and a DNS label may have 63, so a key is the first label of a CNAME or SRV target.", evidence: { _tag: "Documented", url: "https://www.rfc-editor.org/rfc/rfc1035" }, date: "2026-12-09" },
     atprotoHandles: { _tag: "Finding", claim: "atproto binds a handle to an identity by a _atproto TXT record or /.well-known, checked back from the identity: a standard for name to key without DNSSEC.", evidence: { _tag: "Documented", url: "https://atproto.com/specs/handle" }, date: "2026-12-09" },
+    spiffe: { _tag: "Finding", claim: "SPIFFE gives each workload a short-lived identity within a trust domain, issued by an agent on its node after the node itself was attested, and renewed while it runs.", evidence: { _tag: "Documented", url: "https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/" }, date: "2026-12-10" },
     effectOtlp: { _tag: "Finding", claim: "Effect 4.2.1 exports traces, metrics and logs by OTLP itself (effect/observability, no OpenTelemetry SDK), forwards browsers' exports (OtlpProxy), offers Prometheus metrics, and its RPC messages carry traceId and spanId.", evidence: { _tag: "Read", where: "effect 4.2.1, observability/ and rpc/RpcMessage.ts" }, date: "2026-12-10" },
     oldPreamble: { _tag: "Finding", claim: "The old relay wrote a preamble of its own (length, version, client address, host, network, the handshake bytes) under the ALPN minekube/play/0, which the connector parsed before passing bytes on.", evidence: { _tag: "Read", where: "the old tree, packages/connect/connect-wire/src/preamble.rs" }, date: "2026-12-10" },
     transferAfterLogin: { _tag: "Finding", claim: "Minecraft's Transfer packet exists only in the configuration and play states, after login, so an edge that only forwards cannot send one; a transfer names a host and port, which the client resolves and dials anew.", evidence: { _tag: "Documented", url: "https://minecraft.wiki/w/Java_Edition_protocol/Packets" }, date: "2026-12-10" },
@@ -1172,7 +1175,7 @@ export const minekube = Architecture.make({
     javaPlugins: ["paperRuntime", "hostAgent"],
     routing: ["node", "entry", "transfer"],
     routerProtocol: ["node", "entry"],
-    serverJoin: ["paperRuntime", "jvmConnector", "cli"],
+    serverJoin: ["paperRuntime", "jvmConnector", "cli", "hostAgent", "capabilities", "rustCore"],
     grantShape: ["hostAgent", "hosting", "alchemy"],
     instanceResources: ["hostAgent", "alchemy"],
     bundleEntries: ["alchemy", "release"],
@@ -1233,6 +1236,7 @@ export const minekube = Architecture.make({
   ],
   supports: {
     effectOtlp: ["telemetry"],
+    spiffe: ["serverJoin"],
     oldPreamble: ["streamPreamble"],
     transferAfterLogin: ["edgeTerminates", "domainKeys", "routerProtocol"],
     paperclipPatches: ["instancePrograms"],
