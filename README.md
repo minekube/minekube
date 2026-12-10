@@ -5,9 +5,9 @@
 # Minekube
 
 **Everything web development gave developers, for games.**<br>
-An open toolkit for games, mods, clients and whole platforms, starting with Minecraft. Everything around a game is code: TypeScript with Effect as fast, typed glue, next to the Java plugins and the platform's own API. Built from first principles: primitives, not opinions.
+An open toolkit for games, mods, clients and whole platforms, starting with Minecraft. Built from first principles: primitives, not opinions.
 
-[What we stand for](#what-we-stand-for) · [The web, for games](#the-web-for-games) · [Code is the glue](#code-is-the-glue) · [What you can build](#what-you-can-build) · [How a player gets in](#how-a-player-gets-in) · [Start small, outgrow us](#start-small-outgrow-us) · [Architecture](#an-architecture-you-can-run)
+[What we stand for](#what-we-stand-for) · [The web, for games](#the-web-for-games) · [What you can build](#what-you-can-build) · [How a player gets in](#how-a-player-gets-in) · [Start small, outgrow us](#start-small-outgrow-us) · [Architecture](#an-architecture-you-can-run)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-35efd0.svg)](LICENSE)
 
@@ -42,42 +42,17 @@ The web became the easiest place to build because of a few ideas: addresses anyo
 | DevTools and observability | Every message and state, live or recorded, for people and agents; OpenTelemetry from edge to bundle |
 | Watching in a browser tab | Live view and recordings of a world, rendered in the browser from Mojang's own assets |
 
-## Code is the glue
-
-Minekube is not only a way to write games in TypeScript. It makes **everything around a server programmable**, and TypeScript with Effect is the glue: typed, tested, reloaded in a moment, and fast.
-
-```ts
-// setup.ts: the server itself as code. It runs first in its instance and owns the server's lifecycle:
-// starting is acquiring, stopping (and saving the world) is releasing.
-export default PaperServer.setup(Effect.gen(function* () {
-  const server = yield* PaperServer.Files
-  yield* server.plugin("LuckPerms")                       // Java plugins are welcome
-  yield* server.properties({ "view-distance": 8, "level-type": "minecraft:flat" })
-}))
-```
-
-| What | Where it runs | When it applies |
-|---|---|---|
-| **The server's setup:** version, plugins, settings, JVM, lifecycle | first in the server's instance | at start |
-| **A bundle's bootstrap:** registries, dimensions, datapacks, through the platform's own bootstrap API | in the server, before it starts | at start |
-| **A bundle's main:** game rules, commands, events, matches | in the server, on its thread | live, swapped on save |
-| **A router:** where a connection goes | beside a node, or on Workers | per connection |
-| **A host:** which instances run where, isolated how | on your machine, cluster or provider | always |
-| **A service:** friends, parties, matchmaking, storage | at an HTTPS URL | always |
-
-One language, one set of tools, from the plugin a server installs to the player that tests it.
-
 ## What you can build
 
-- **Servers as code:** the version, the plugins, the settings and the lifecycle of every server, declared, reviewed and rolled out like any other code.
 - **Server-side games** on Paper or Minestom: minigames, an SMP that grows a plugin at a time, a server with a hundred arenas.
+- **Servers as code:** a server's version, Java plugins, settings and lifecycle, with TypeScript and Effect as the fast, typed glue around them.
 - **Client mods that come with the server,** the way a page brings its scripts, and the player's own tools that come with the player.
 - **Routing and networks:** a router that only answers where a connection goes, a lobby that passes players on by transfer, or a Velocity proxy that holds them.
 - **Services** that other games call or subscribe to: friends, parties, matchmaking, storage, on a node or on Cloudflare Workers.
 - **Players that are programs:** test players in CI, bots and AI players, cameras that film a world for the browser.
 - **Hosts and whole platforms:** a host on your machine, your cluster or a provider's API, your own edges, or the entire stack.
 
-## Write the game
+## Write a game
 
 ```ts
 // A duel. Its world comes from an asset and is gone when the match ends: a match is
