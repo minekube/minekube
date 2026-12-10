@@ -436,7 +436,7 @@ Operators try spawn rates or prices on part of the players; a guard stops what h
 
 ### Sell game servers (`hostingBusiness`)
 
-Someone builds a hosting business on Minekube: their domain, their hosts, a panel, customers with capabilities for their own instances only, limits as grants and billing as their own service.
+Someone builds a hosting business on Minekube: their domain, their hosts, a panel, customers with capabilities for their own instances only, limits as quotas and billing as their own service.
 
 **How:** Hosts on providers' APIs, the panel over the host contract, customers with capabilities for their own instances only, limits as grants, billing a service of theirs.
 
@@ -478,15 +478,15 @@ An operator's instances spread over many hosts by their own rules: start where t
 
 **How:** A program of the operator's, like a router, reads presence and the hosts their domain's record names and calls the host contract; a default one may come as an example and move to the SDK once proven.
 
-**Rests on:** Host agent (`hostAgent`), Presence (`presence`), What is a grant, who declares it, and what does it limit? (`grantShape`), Domain (`domain`).
+**Rests on:** Host agent (`hostAgent`), Presence (`presence`), What may a domain use on a host or an edge it does not own, and who says so? (`quotas`), Domain (`domain`).
 
 ### Free allowances (`freeAllowances`)
 
 A host operator gives domains a free allowance by their own rules.
 
-**How:** The operator's code issues grants with the allowance's limits as facts; an example shows it.
+**How:** The operator's code answers a request for a quota with the allowance's limits as facts; an example shows it.
 
-**Rests on:** Host agent (`hostAgent`), What is a grant, who declares it, and what does it limit? (`grantShape`), Capabilities (`capabilities`).
+**Rests on:** Host agent (`hostAgent`), What may a domain use on a host or an edge it does not own, and who says so? (`quotas`), Capabilities (`capabilities`).
 
 ## Communities, trust and federation
 

@@ -63,6 +63,7 @@ packages/
     minestom/                    Minestom platform · @minekube/platform-minestom · platformMinestom (2)
     paper/                       Paper platform · @minekube/platform-paper · platformPaper (2)
     velocity/                    Velocity platform · @minekube/platform-velocity · platformVelocity (2)
+  providers/                     Host providers · @minekube/providers · hostProviders (2)
   renderer/                      Renderer · @minekube/renderer · renderer (2)
   types/
     minecraft/                   Platform types · @minekube/types-minecraft · platformTypes (2)

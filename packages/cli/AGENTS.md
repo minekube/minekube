@@ -6,9 +6,9 @@ The CLI: dev servers, hot reload, deploys; it calls services and nothing else.
 - **Package:** `@minekube/cli` (`packages/cli`)
 - **Layer:** 3, services and clients. Runs on bun.
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/cli`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
-- **May use only:** mk node (`node`) (`crates/node`), Alchemy config (`alchemy`) (`packages/alchemy`), Core (`core`) (`packages/minekube`), Releases (`release`) (`packages/minekube/src/Release.ts`), Host agent (`hostAgent`) (`packages/host`). Anything else is a change to the graph first.
+- **May use only:** mk node (`node`) (`crates/node`), Alchemy config (`alchemy`) (`packages/alchemy`), Core (`core`) (`packages/minekube`), Releases (`release`) (`packages/minekube/src/Release.ts`), Host agent (`hostAgent`) (`packages/host`), Host providers (`hostProviders`) (`packages/providers`). Anything else is a change to the graph first.
 - **Used by:** nothing.
-- **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Coding agents build it (`codingAgents`).
+- **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Always on, in one step (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Coding agents build it (`codingAgents`).
 - **Status:** buildable now.
 
 ## Decisions
