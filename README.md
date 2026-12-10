@@ -121,7 +121,24 @@ More and more game code is written with agents. Minekube is built so an agent ca
 
 ## How you write it
 
-The code is TypeScript with [Effect](https://effect.website): the glue between everything, as on the web, and the language agents write best when every error and dependency is in the types. Around your server and the Java plugins on it, the same code sets the server up, adds the game's rules, routes players and runs hosts, with types, tests and a reload in a moment. The code below shows the shape the SDKs are taking.
+The code is TypeScript with [Effect](https://effect.website): the glue between everything, as on the web, and the language agents write best when every error and dependency is in the types. Around your server and the Java plugins on it, the same code sets the server up, adds the game's rules, routes players and runs hosts, with types, tests and a reload in a moment. The same core, `minekube`, runs everywhere; only the platform packages differ.
+
+```mermaid
+block-beta
+  columns 6
+  title["One Effect codebase, wherever it runs"]:6
+  paper["GraalJS in<br/>Paper · Minestom"] velocity["GraalJS in<br/>Velocity"] fabric["GraalJS in the<br/>Fabric client"] bun["Bun"] workers["Cloudflare<br/>Workers"] browser["Browser"]
+  games["Game bundles<br/>main · bootstrap"] proxies["Proxy bundles<br/>routing that<br/>holds players"] clients["Client bundles<br/>player bundles<br/>bots · cameras"] programs["Setup programs<br/>routers · services<br/>host agent · mk CLI<br/>tests"] edgeapps["Services<br/>routers<br/>tests in workerd"] web["Dashboard<br/>live view<br/>renderer"]
+  rust["Underneath, in Rust and not Effect: mk node (edge, iroh, blobs, gossip) and the JVM connector"]:6
+  classDef title fill:#35efd0,stroke:#35efd0,color:#0b1b19,font-weight:bold
+  classDef runtime fill:#c9faf1,stroke:#35efd0,color:#0b1b19,font-weight:bold
+  classDef base fill:#eeeeee,stroke:#bbbbbb,color:#333333
+  class title title
+  class paper,velocity,fabric,bun,workers,browser runtime
+  class rust base
+```
+
+The code below shows the shape the SDKs are taking.
 
 ```ts
 // A duel. Its world comes from an asset and is gone when the match ends: a match is
