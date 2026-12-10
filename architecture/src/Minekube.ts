@@ -288,7 +288,7 @@ export const minekube = Architecture.make({
       _tag: "Block",
       layer: 2,
       title: "Alchemy config",
-      what: "The config surface: games, names, hosts and grants as Alchemy resources, read by the same core as the CLI.",
+      what: "The config surface: games, domains, hosts and grants as Alchemy resources, read by the same core as the CLI; a new project's template declares everything in it, Workers included.",
       runs: [ts],
       origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/alchemy"] }, at: ["packages/alchemy"],
     },
