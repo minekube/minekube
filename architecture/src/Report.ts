@@ -38,7 +38,7 @@ export const Summary = Schema.Struct({
 });
 export type Summary = typeof Summary.Type;
 
-const tags: ReadonlyArray<Model.Tag> = ["Principle", "Decision", "Primitive", "Block", "Feature", "Retired"];
+const tags: ReadonlyArray<Model.Tag> = ["Principle", "Decision", "Primitive", "Block", "Feature", "Retired", "Finding", "Possibility"];
 
 /** Everything a reader wants first: counts, what can be built now in order, what waits on which decision. */
 export const summary = (architecture: Architecture): Summary => {
@@ -122,6 +122,22 @@ const titleOf = (architecture: Architecture, id: string) =>
 
 const list = (architecture: Architecture, ids: ReadonlyArray<string>) => (ids.length === 0 ? "nothing" : Array.join(Array.map(ids, (id) => titleOf(architecture, id)), ", "));
 
+/** A heading and its lines as a list, or nothing when there are none. */
+const section = (heading: string, lines: ReadonlyArray<string>): ReadonlyArray<string> =>
+  lines.length === 0 ? [] : ["", `## ${heading}`, "", ...Array.map(lines, (line) => `- ${line}`)];
+
+/** How a finding is known, in a few words. */
+const evidenceOf = (evidence: Model.Evidence): string => {
+  switch (evidence._tag) {
+    case "Measured":
+      return `measured, \`${evidence.report}\``;
+    case "Documented":
+      return evidence.url;
+    case "Read":
+      return `read in ${evidence.where}`;
+  }
+};
+
 /** Where a generated section starts and ends in a file that is otherwise written by hand. */
 export interface Markers {
   readonly start: string;
@@ -185,6 +201,25 @@ export const brief: {
     if (entry.id === id || other._tag !== "Block" || other.at === undefined) return [];
     return Array.map(Array.filter(other.at, inside), (inner) => `\`${Array.lastNonEmpty(String.split(inner, "/"))}\`: ${titleOf(architecture, entry.id)}. ${other.what}`);
   });
+  // What shapes it, what it rests on and what it opens: its own and its decisions', where an agent at work there reads it.
+  const governing = sources("Governs");
+  const decisions = Array.flatMap(governing, (other) => {
+    const found = architecture.nodes[other];
+    if (found === undefined || found._tag !== "Decision") return [];
+    const answer = found.selected === undefined ? "open" : `${found.selected.settled ? "" : "proposed: "}${found.options[found.selected.option]?.title ?? found.selected.option}`;
+    return [`${found.question} (\`${other}\`): ${answer}`];
+  });
+  const about = new Set([id, ...governing]);
+  const linked = (tag: "Supports" | "EnabledBy") =>
+    Array.dedupe(Array.map(Array.filter(architecture.edges, (edge) => edge.relation._tag === tag && about.has(edge.to)), (edge) => edge.from));
+  const findings = Array.flatMap(linked("Supports"), (other) => {
+    const found = architecture.nodes[other];
+    return found === undefined || found._tag !== "Finding" ? [] : [`${found.claim} (${evidenceOf(found.evidence)}, ${found.date})`];
+  });
+  const possibilities = Array.flatMap(linked("EnabledBy"), (other) => {
+    const found = architecture.nodes[other];
+    return found === undefined || found._tag !== "Possibility" ? [] : [`${found.title}: ${found.story}${found.waitsFor === undefined ? "" : ` Waits for: ${found.waitsFor}`}`];
+  });
   return Option.some(Array.join([
     `# ${node.title}`,
     "",
@@ -196,9 +231,11 @@ export const brief: {
     `- **May use only:** ${uses.length === 0 ? "nothing of ours" : Array.join(Array.map(uses, (other) => `${titleOf(architecture, other)}${placeOf(other)}`), ", ")}. Anything else is a change to the graph first.`,
     `- **Used by:** ${list(architecture, sources("Uses"))}.`,
     `- **Serves:** ${list(architecture, Array.map(features, (entry) => entry.id))}.`,
-    `- **Governed by:** ${list(architecture, sources("Governs"))}.`,
     `- **Status:** ${waiting.length === 0 ? "buildable now" : `waits on ${list(architecture, waiting)}`}.`,
-    ...(modules.length === 0 ? [] : ["", "## Modules", "", ...Array.map(modules, (line) => `- ${line}`)]),
+    ...section("Decisions", decisions),
+    ...section("Findings", findings),
+    ...section("Possibilities", possibilities),
+    ...section("Modules", modules),
   ], "\n"));
 });
 

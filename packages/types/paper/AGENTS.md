@@ -12,6 +12,10 @@
 - **May use only:** Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
 - **Used by:** Paper platform (`platformPaper`), Minestom platform (`platformMinestom`), Velocity platform (`platformVelocity`), Client platform (`platformClient`).
 - **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Real types (`realTypes`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Governed by:** How do games reach their platform? (`nativeApi`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** buildable now.
+
+## Decisions
+
+- How do games reach their platform? (`nativeApi`): Directly, through types generated from the platform's jars; one SDK per platform.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 <!-- /brief -->

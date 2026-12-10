@@ -59,6 +59,10 @@ export interface Spec<N extends Nodes> {
   readonly becomes: { readonly [I in IdsOf<N, "Retired">]: Array.NonEmptyReadonlyArray<Usable<N> | IdsOf<N, "Feature">> };
   /** Options that contradict a ruling. A settled selection of one against a settled ruling breaks `Laws.consistent`. */
   readonly conflicts: ReadonlyArray<Conflict<N>>;
+  /** What each finding is a reason for. Every finding, so none is kept for its own sake. */
+  readonly supports: { readonly [I in IdsOf<N, "Finding">]: Array.NonEmptyReadonlyArray<IdsOf<N, "Principle" | "Decision" | "Primitive" | "Block" | "Feature">> };
+  /** What opens each possibility. Every one, so none floats free. */
+  readonly enabledBy: { readonly [I in IdsOf<N, "Possibility">]: Array.NonEmptyReadonlyArray<IdsOf<N, "Decision" | "Primitive" | "Block" | "Feature">> };
 }
 
 /** A checked spec, built: its nodes by id, its edges, and Effect graphs over them. */
@@ -122,6 +126,8 @@ export const make = <const N extends Nodes>(spec: Spec<N>): Architecture<N> =>
       to: against,
       relation: Model.Conflicts.make({ option, because }),
     })),
+    ...pairs(spec.supports, Model.Supports.make({})),
+    ...pairs(spec.enabledBy, Model.EnabledBy.make({})),
   ]);
 
 /** Checks every node and edge against its Schema at runtime, as data from outside would be. */

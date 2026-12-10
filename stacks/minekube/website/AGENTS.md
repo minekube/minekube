@@ -8,6 +8,10 @@ The website and docs.
 - **May use only:** Renderer (`renderer`) (`packages/renderer`). Anything else is a change to the graph first.
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Governed by:** Where does Minekube's own deployment live? (`ownArea`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** buildable now.
+
+## Decisions
+
+- Where does Minekube's own deployment live? (`ownArea`): stacks/minekube, a user of the stack like any other.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 <!-- /brief -->

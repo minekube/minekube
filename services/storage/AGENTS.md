@@ -9,6 +9,12 @@ Each domain's tracker and anchor: keeps blobs available (pinning) while those wh
 - **May use only:** iroh-blobs (`blobs`) (the package `iroh-blobs`), iroh-gossip (`gossip`) (the package `iroh-gossip`), mk node (`node`) (`crates/node`), Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`). Anything else is a change to the graph first.
 - **Used by:** Dashboard (`dashboard`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Deploy (`deploy`), Live view and recordings (`liveView`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
-- **Governed by:** How is our TypeScript written? (`useEffect`), How is the tree laid out, and what is a package? (`treeLayout`), How do services talk, to each other and to the world? (`rpcInsideHttpOutside`), How do bundles travel and presence spread? (`blobsAndGossip`).
 - **Status:** buildable now.
+
+## Decisions
+
+- How is our TypeScript written? (`useEffect`): With Effect everywhere: no async/await, no try/catch, no assertions; Schema, Layer, Scope.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
+- How do services talk, to each other and to the world? (`rpcInsideHttpOutside`): One RpcGroup per service, served by iroh beside a node or HTTPS/WebSocket on Workers; a service's address is iroh:<key> or https://…, and the caller picks the transport by it; who calls is proven by the connection or a signed request (RFC 9421), what they may by a capability, the same on both; an HttpApi only where a service wants curl and other languages.
+- How do bundles travel and presence spread? (`blobsAndGossip`): iroh-blobs for data (BLAKE3, verified streaming, from the providers a release names) and iroh-gossip for signed messages (a topic per domain for releases, presence and block lists); storage is each domain's tracker and anchor, keeping blobs and the latest release and block list for whoever joins late.
 <!-- /brief -->

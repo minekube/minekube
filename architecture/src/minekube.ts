@@ -882,4 +882,6 @@ export const minekube = Architecture.make({
 
   conflicts: [
   ],
+  supports: {},
+  enabledBy: {},
 });

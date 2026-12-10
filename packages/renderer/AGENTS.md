@@ -9,6 +9,10 @@ Minecraft in the browser from Mojang's own assets.
 - **May use only:** nothing of ours. Anything else is a change to the graph first.
 - **Used by:** Dashboard (`dashboard`), minekube.com (`website`).
 - **Serves:** Live view and recordings (`liveView`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Governed by:** How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** buildable now.
+
+## Decisions
+
+- How is a game's logic written? (`effectUi`): As an effect/ui component: model, messages, update, Commands; a host-free logic half.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 <!-- /brief -->

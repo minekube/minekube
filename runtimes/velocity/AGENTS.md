@@ -8,6 +8,10 @@ The runtime as a Velocity plugin, for proxy bundles.
 - **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`), JVM connector (`jvmConnector`) (`crates/jvm`), Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
 - **Used by:** Velocity platform (`platformVelocity`).
 - **Serves:** Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Governed by:** What may the JVM side contain? (`mechanismOnly`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** buildable now.
+
+## Decisions
+
+- What may the JVM side contain? (`mechanismOnly`): Mechanism only; features are bundles.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 <!-- /brief -->

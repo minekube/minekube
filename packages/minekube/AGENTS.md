@@ -9,8 +9,13 @@ What every runtime gives a bundle: Bundle, Mount, Jvm.attempt, Recording, Story 
 - **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`). Anything else is a change to the graph first.
 - **Used by:** Paper platform (`platformPaper`), Minestom platform (`platformMinestom`), Velocity platform (`platformVelocity`), Client platform (`platformClient`), Lint rules (`lint`), mk (`cli`).
 - **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Hot reload (`hotReload`), Tests without a server (`storyTests`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Heavy work off the tick (`offTick`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Strict checks (`strictChecks`).
-- **Governed by:** How is our TypeScript written? (`useEffect`), How is a game's logic written? (`effectUi`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** buildable now.
+
+## Decisions
+
+- How is our TypeScript written? (`useEffect`): With Effect everywhere: no async/await, no try/catch, no assertions; Schema, Layer, Scope.
+- How is a game's logic written? (`effectUi`): As an effect/ui component: model, messages, update, Commands; a host-free logic half.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 
 ## Modules
 

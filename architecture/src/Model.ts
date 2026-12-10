@@ -85,7 +85,32 @@ export type Decision = typeof Decision.Type;
 export const Retired = Schema.TaggedStruct("Retired", { title: Text, where: Schema.NonEmptyArray(Text) });
 export type Retired = typeof Retired.Type;
 
-export const Node = Schema.Union([Principle, Primitive, Block, Feature, Decision, Retired]);
+/** A calendar day, as a finding is dated. */
+const Day = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
+
+/**
+ * How a finding is known: measured (its report in `architecture/evidence`), documented (a specification or the
+ * docs at a URL), or read in someone's source code.
+ */
+export const Evidence = Schema.Union([
+  Schema.TaggedStruct("Measured", { report: Text }),
+  Schema.TaggedStruct("Documented", { url: Text }),
+  Schema.TaggedStruct("Read", { where: Text }),
+]);
+export type Evidence = typeof Evidence.Type;
+
+/** A fact the architecture rests on, with how it is known and since when. If it stops holding, what it supports is revisited. */
+export const Finding = Schema.TaggedStruct("Finding", { claim: Text, evidence: Evidence, date: Day });
+export type Finding = typeof Finding.Type;
+
+/**
+ * What the architecture makes possible without planning it: kept, so no later choice closes it unknowingly.
+ * `waitsFor` names what has to come first.
+ */
+export const Possibility = Schema.TaggedStruct("Possibility", { title: Text, story: Text, waitsFor: Schema.optionalKey(Text) });
+export type Possibility = typeof Possibility.Type;
+
+export const Node = Schema.Union([Principle, Primitive, Block, Feature, Decision, Retired, Finding, Possibility]);
 export type Node = typeof Node.Type;
 export type Tag = Node["_tag"];
 
@@ -102,7 +127,12 @@ export const Becomes = Schema.TaggedStruct("Becomes", {});
 /** An option of a decision contradicts a principle or another decision. */
 export const Conflicts = Schema.TaggedStruct("Conflicts", { option: Text, because: Text });
 
-export const Relation = Schema.Union([Uses, Realizes, Governs, Triggers, Becomes, Conflicts]);
+/** A finding is a reason for a node: a decision, principle, block, primitive or feature. */
+export const Supports = Schema.TaggedStruct("Supports", {});
+/** A possibility is opened by a decision, block, primitive or feature. */
+export const EnabledBy = Schema.TaggedStruct("EnabledBy", {});
+
+export const Relation = Schema.Union([Uses, Realizes, Governs, Triggers, Becomes, Conflicts, Supports, EnabledBy]);
 export type Relation = typeof Relation.Type;
 
 /** A node with its id, as the graphs hold it. */

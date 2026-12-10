@@ -8,8 +8,15 @@ Minekube's own instance (api.minekube.com, play.g.minekube.net, the hub), declar
 - **May use only:** minekube.com (`website`) (`stacks/minekube/website`), Entry (`entry`) (`stacks/minekube/entry`), Hub (`hub`) (`stacks/minekube/hub`), mk node (`node`) (`crates/node`), IAM (`iam`) (`services/iam`), Hosting (`hosting`) (`services/hosting`), Subdomains (`subdomains`) (`services/subdomains`), Parties (`parties`) (`services/parties`), Storage (`storage`) (`services/storage`), Dashboard (`dashboard`) (`packages/dashboard`), Alchemy config (`alchemy`) (`packages/alchemy`), FreeTier policy (`freeTier`) (`services/hosting/src/FreeTier.ts`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Minekube as a service (`minekubeService`).
-- **Governed by:** How does a project declare what it runs? (`alchemyConfig`), Whose game servers does Minekube run? (`noUserServers`), Where does Minekube's own deployment live? (`ownArea`), How is the tree laid out, and what is a package? (`treeLayout`), Is the Minekube API needed for things to run? (`apiOptional`).
 - **Status:** buildable now.
+
+## Decisions
+
+- How does a project declare what it runs? (`alchemyConfig`): Alchemy v2 resources, read by the same core as the CLI.
+- Whose game servers does Minekube run? (`noUserServers`): No one's: servers run on hosts their developers own.
+- Where does Minekube's own deployment live? (`ownArea`): stacks/minekube, a user of the stack like any other.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
+- Is the Minekube API needed for things to run? (`apiOptional`): No: a join, a rollout, a right and federation need primitives only; api.minekube.com is our stack bundling the services we run, a convenience anyone may replace in part or whole.
 
 ## Modules
 

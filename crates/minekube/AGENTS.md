@@ -8,6 +8,11 @@ What node and the JVM connector share: the edge's wire protocol (the Minecraft h
 - **May use only:** Key (`key`) (a primitive), Connection (`connection`) (a primitive), Domain (`domain`) (a primitive), Edge (`edge`) (a primitive), Capability (`capability`) (a primitive). Anything else is a change to the graph first.
 - **Used by:** mk node (`node`), JVM connector (`jvmConnector`), Rollout (`rollout`).
 - **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Login by joining (`login`), Player bundles (`playerBundles`), Features as subscriptions (`serviceBundles`), Live view and recordings (`liveView`), Self-host the stack (`selfHost`), Federation (`federation`), Hub (`hubFeature`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Governed by:** How do two machines connect? (`iroh`), How does a domain resolve to its root key? (`namesInDns`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** buildable now.
+
+## Decisions
+
+- How do two machines connect? (`iroh`): iroh: keys as addresses, QUIC, hole punching, relays as fallback.
+- How does a domain resolve to its root key? (`namesInDns`): The key is in the record that routes: arena.example.net CNAME (or _minecraft._tcp SRV) <z32-key>.<edge-domain>; a TXT _minekube.<domain> only where the apex cannot point (A records, CNAME flattening). The edge checks back: a server must show a token 'serves <domain>' rooted in that key. A bare key is <z32-key>.<edge-domain>; server addresses come from iroh's address lookup (iroh-dns-server).
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 <!-- /brief -->

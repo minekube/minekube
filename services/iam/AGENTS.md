@@ -9,8 +9,15 @@ Identity and access: who you are (a Minecraft login, an outside OIDC identity) a
 - **May use only:** Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), Mojang adapter (`mojangAdapter`) (`services/iam/src/Mojang.ts`), OIDC adapter (`oidcAdapter`) (`services/iam/src/Oidc.ts`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
 - **Used by:** Hub (`hub`), Dashboard (`dashboard`), mk (`cli`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
-- **Governed by:** How is our TypeScript written? (`useEffect`), How is a service's durable state written: IAM, parties, subdomains, hosting? (`durableState`), How is the tree laid out, and what is a package? (`treeLayout`), How is trust expressed inside the system? (`statementsInside`), How do services talk, to each other and to the world? (`rpcInsideHttpOutside`).
 - **Status:** buildable now.
+
+## Decisions
+
+- How is our TypeScript written? (`useEffect`): With Effect everywhere: no async/await, no try/catch, no assertions; Schema, Layer, Scope.
+- How is a service's durable state written: IAM, parties, subdomains, hosting? (`durableState`): @alchemy.run/domain: commands decided by aggregates into events, views, policies, stories and Verify.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
+- How is trust expressed inside the system? (`statementsInside`): The connection proves who calls; capability tokens rooted in the domain's key say what they may, checked offline. Relationships (teams, roles) live only in access, which issues short-lived tokens; OIDC only as an adapter for foreign identities.
+- How do services talk, to each other and to the world? (`rpcInsideHttpOutside`): One RpcGroup per service, served by iroh beside a node or HTTPS/WebSocket on Workers; a service's address is iroh:<key> or https://…, and the caller picks the transport by it; who calls is proven by the connection or a signed request (RFC 9421), what they may by a capability, the same on both; an HttpApi only where a service wants curl and other languages.
 
 ## Modules
 

@@ -228,8 +228,21 @@ export const contained: Law = {
   },
 };
 
+/** A possibility rests on what is decided: no decision that opens one is still open or only proposed. */
+export const possible: Law = {
+  name: "possible",
+  says: "A possibility is opened only by decided decisions, not by open or proposed ones.",
+  violations: (architecture) =>
+    Array.flatMap(edgesTagged(architecture, "EnabledBy"), (edge) =>
+      Option.match(nodeOf(architecture, edge.to), {
+        onNone: () => [],
+        onSome: (node) => (node._tag === "Decision" && !settled(node) ? [violation("possible", edge.from, `rests on ${edge.to}, which is not decided`)] : []),
+      })
+    ),
+};
+
 /** The structural laws every architecture is held to. */
-export const structural: ReadonlyArray<Law> = [acyclic, layered, grounded, minimal, accountable, justified, consistent, superseded, placed, distinct, contained];
+export const structural: ReadonlyArray<Law> = [acyclic, layered, grounded, minimal, accountable, justified, consistent, superseded, placed, distinct, contained, possible];
 
 /**
  * Each principle of an architecture with its executable law, or `"review"` where only a review can hold it. Every

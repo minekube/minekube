@@ -9,6 +9,10 @@ The config surface: games, names, hosts and grants as Alchemy resources, read by
 - **May use only:** Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), Bundle (`bundle`) (a primitive), Domain (`domain`) (a primitive). Anything else is a change to the graph first.
 - **Used by:** mk (`cli`), Minekube's stack (`minekubeDeployment`), Examples (`examples`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Self-host the stack (`selfHost`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Governed by:** How does a project declare what it runs? (`alchemyConfig`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** buildable now.
+
+## Decisions
+
+- How does a project declare what it runs? (`alchemyConfig`): Alchemy v2 resources, read by the same core as the CLI.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 <!-- /brief -->

@@ -27,6 +27,8 @@ const lawful = Architecture.make({
   triggers: {},
   becomes: {},
   conflicts: [],
+  supports: {},
+  enabledBy: {},
 });
 
 const names = (architecture: Architecture.Architecture) => Array.map(Laws.violations(architecture, Laws.structural), (violation) => violation.law);
@@ -55,6 +57,8 @@ test("a cycle breaks acyclic, and check fails with it", () =>
       triggers: {},
       becomes: {},
       conflicts: [],
+      supports: {},
+      enabledBy: {},
     });
     expect(names(cyclic)).toEqual(["acyclic"]);
     const exit = yield* Effect.exit(Laws.check(cyclic, Laws.structural));
@@ -72,6 +76,8 @@ test("a block no feature needs breaks minimal; an ungoverned one breaks accounta
       triggers: {},
       becomes: {},
       conflicts: [],
+      supports: {},
+      enabledBy: {},
     });
     expect(names(extra)).toEqual(["minimal", "accountable"]);
   })));
@@ -87,6 +93,8 @@ test("a block an option requires is lawful while the option is selected, and unu
       triggers: { choice: { chosen: ["extra"] } },
       becomes: {},
       conflicts: [],
+      supports: {},
+      enabledBy: {},
     });
     expect(names(triggered)).toEqual([]);
     const other = Report.whatIf(triggered, "choice", "other", Laws.structural);
@@ -109,6 +117,8 @@ test("a feature on nothing that runs breaks grounded", () =>
       triggers: {},
       becomes: {},
       conflicts: [],
+      supports: {},
+      enabledBy: {},
     });
     expect(names(floating)).toEqual(["grounded"]);
   })));
@@ -124,6 +134,8 @@ test("a selection without an alternative breaks justified", () =>
       triggers: {},
       becomes: {},
       conflicts: [],
+      supports: {},
+      enabledBy: {},
     });
     expect(names(alone)).toEqual(["justified"]);
   })));
@@ -140,6 +152,8 @@ test("a settled selection against a principle breaks consistent; a proposed one,
         triggers: {},
         becomes: {},
         conflicts: [{ decision: "choice", option: "chosen", against: "rule", because: "they disagree" }],
+        supports: {},
+        enabledBy: {},
       });
     expect(names(contradiction(decided))).toEqual(["consistent"]);
     expect(names(contradiction(proposed))).toEqual([]);
@@ -161,6 +175,8 @@ test("keeping a retired path unchanged breaks superseded", () =>
       triggers: {},
       becomes: { old: ["runtime"] },
       conflicts: [],
+      supports: {},
+      enabledBy: {},
     });
     expect(names(kept)).toEqual(["superseded"]);
   })));
@@ -181,14 +197,40 @@ test("a module of the core that uses a platform breaks contained", () =>
       triggers: {},
       becomes: {},
       conflicts: [],
+      supports: {},
+      enabledBy: {},
     });
     expect(names(leaky)).toEqual(["contained"]);
   })));
 
+test("a possibility opened by an undecided decision breaks possible", () =>
+  Effect.runPromise(Effect.sync(() => {
+    const early = Architecture.make({
+      oldTree: "test",
+      nodes: {
+        ...nodes,
+        later: { _tag: "Possibility", title: "Later", story: "s" },
+        known: { _tag: "Finding", claim: "c", evidence: { _tag: "Documented", url: "https://example.com" }, date: "2026-12-10" },
+      },
+      uses: { runtime: ["key"], service: ["runtime"] },
+      realizes: { play: ["service"] },
+      governs: { choice: ["key", "runtime", "service"] },
+      triggers: {},
+      becomes: {},
+      conflicts: [],
+      supports: { known: ["choice"] },
+      enabledBy: { later: ["choice"] },
+    });
+    expect(names(early)).toEqual([]);
+    expect(names(Architecture.select(early, "choice", "chosen"))).toEqual(["possible"]);
+  })));
+
 // What the type checker refuses: `bun run check` fails if any of these compiles.
-const spec = { oldTree: "test", nodes, uses: {}, realizes: { play: ["service"] }, governs: { choice: ["key"] }, triggers: {}, becomes: {}, conflicts: [] } as const;
+const spec = { oldTree: "test", nodes, uses: {}, realizes: { play: ["service"] }, governs: { choice: ["key"] }, triggers: {}, becomes: {}, conflicts: [], supports: {}, enabledBy: {} } as const;
 
 export const refused = [
+  // @ts-expect-error Every finding supports something.
+  Architecture.make({ ...spec, nodes: { ...nodes, known: { _tag: "Finding", claim: "c", evidence: { _tag: "Read", where: "w" }, date: "2026-12-10" } } }),
   // @ts-expect-error A layer-1 block cannot use a layer-3 one.
   Architecture.make({ ...spec, uses: { runtime: ["service"] } }),
   // @ts-expect-error Every feature must be realized.

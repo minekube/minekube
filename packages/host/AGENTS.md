@@ -9,6 +9,13 @@ Starts servers and bundles on request, within the grants its owner signed, on a 
 - **May use only:** Key (`key`) (a primitive), Capability (`capability`) (a primitive), Bundle (`bundle`) (a primitive), mk node (`node`) (`crates/node`). Anything else is a change to the graph first.
 - **Used by:** FreeTier policy (`freeTier`), Hosting (`hosting`).
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
-- **Governed by:** How is our TypeScript written? (`useEffect`), Which JavaScript runtime and package manager for tools? (`useBun`), Whose game servers does Minekube run? (`noUserServers`), How is the tree laid out, and what is a package? (`treeLayout`), How does the non-game part of the stack ship? (`oneBinary`).
 - **Status:** buildable now.
+
+## Decisions
+
+- How is our TypeScript written? (`useEffect`): With Effect everywhere: no async/await, no try/catch, no assertions; Schema, Layer, Scope.
+- Which JavaScript runtime and package manager for tools? (`useBun`): Bun.
+- Whose game servers does Minekube run? (`noUserServers`): No one's: servers run on hosts their developers own.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
+- How does the non-game part of the stack ship? (`oneBinary`): One Rust binary per machine, mk node, owns the data path (edge, relay, blobs, gossip) and an endpoint per program, so each keeps its own key; control (host, services, CLI) is Effect on Bun, driving it over a local socket; blobs move between node and disk, programs see hashes and paths.
 <!-- /brief -->

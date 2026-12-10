@@ -8,8 +8,13 @@ GraalJS in the server: one context per bundle, load and swap on save, JS kept on
 - **May use only:** Bundle (`bundle`) (a primitive). Anything else is a change to the graph first.
 - **Used by:** Permissions (`permissions`), Worker platform (`workerPlatform`), Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`), Fabric runtime (`fabricRuntime`), Core (`core`), Forwarding (`forwarding`).
 - **Serves:** Join by name (`joinByName`), Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Hot reload (`hotReload`), Tests without a server (`storyTests`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Player bundles (`playerBundles`), Features as subscriptions (`serviceBundles`), Isolated bundles (`isolation`), Heavy work off the tick (`offTick`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Strict checks (`strictChecks`).
-- **Governed by:** What may the JVM side contain? (`mechanismOnly`), Which JavaScript engine runs bundles in a server? (`graalJs`), How is the tree laid out, and what is a package? (`treeLayout`).
 - **Status:** buildable now.
+
+## Decisions
+
+- What may the JVM side contain? (`mechanismOnly`): Mechanism only; features are bundles.
+- Which JavaScript engine runs bundles in a server? (`graalJs`): GraalJS on Oracle GraalVM.
+- How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 
 ## Modules
 
