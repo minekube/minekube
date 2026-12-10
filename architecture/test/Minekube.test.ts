@@ -91,6 +91,13 @@ layer(BunServices.layer)((it) => {
       const root = new URL("../..", import.meta.url).pathname;
       const files = yield* spawner.lines(ChildProcess.make("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: root }));
       expect(Layout.violations(minekube, files)).toEqual([]);
+      // A package with internals closes them to importers, as effect's package.json does.
+      const fs = yield* FileSystem.FileSystem;
+      const Manifest = Schema.fromJsonString(Schema.Struct({ exports: Schema.Struct({ "./internal/*": Schema.Null }) }));
+      const packages = Array.dedupe(Array.flatMap(files, (file) => Option.toArray(Option.map(Option.fromNullishOr(/^(.*)\/src\/internal\//u.exec(file)?.[1]), (dir) => dir))));
+      const open = yield* Effect.filter(packages, (dir) =>
+        fs.readFileString(`${root}${dir}/package.json`).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Manifest)), Effect.as(false), Effect.orElseSucceed(() => true)), { concurrency: 8 });
+      expect(open).toEqual([]);
     }));
 
   it.effect("AGENTS.md shows the tree the graph lays out", () =>
