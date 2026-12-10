@@ -9,7 +9,7 @@ The Minecraft client's API for client bundles.
 - **May use only:** Core (`core`) (`packages/minekube`), JVM platform (`platformJvm`) (`packages/platform/jvm`), Fabric runtime (`fabricRuntime`) (`runtimes/fabric`), Platform types (`platformTypes`) (`packages/types/paper`, `packages/types/minestom`, `packages/types/velocity`, `packages/types/minecraft`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Client bundles (`clientBundles`).
-- **Status:** waits on What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** waits on What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 

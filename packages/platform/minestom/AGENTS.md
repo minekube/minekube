@@ -9,7 +9,7 @@ Minestom's native API for games.
 - **May use only:** Core (`core`) (`packages/minekube`), JVM platform (`platformJvm`) (`packages/platform/jvm`), Minestom runtime (`minestomRuntime`) (`runtimes/minestom`), Platform types (`platformTypes`) (`packages/types/paper`, `packages/types/minestom`, `packages/types/velocity`, `packages/types/minecraft`). Anything else is a change to the graph first.
 - **Used by:** Hub (`hub`).
 - **Serves:** Minestom games (`minestomGames`), Many matches in one server (`manyMatches`), Live from the laptop (`devLive`), Login by joining (`login`), Hub (`hubFeature`), Minekube as a service (`minekubeService`).
-- **Status:** waits on What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** waits on What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 

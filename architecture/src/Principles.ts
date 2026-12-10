@@ -107,4 +107,5 @@ export const principleLaws: PrincipleLaws<typeof minekube.nodes> = {
   workersStayPossible,
   fewerConcepts: "review",
   establishedNames: "review",
+  updatesWithoutHands: "review",
 };

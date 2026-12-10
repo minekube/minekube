@@ -8,16 +8,18 @@ Reads a platform's jars and emits its TypeScript types and Schemas, data only.
 - **May use only:** nothing of ours. Anything else is a change to the graph first.
 - **Used by:** Paper runtime (`paperRuntime`), Minestom runtime (`minestomRuntime`), Velocity runtime (`velocityRuntime`), Fabric runtime (`fabricRuntime`), Platform types (`platformTypes`).
 - **Serves:** Join by domain (`joinByDomain`), Paper games (`paperGames`), Minestom games (`minestomGames`), Route players (`routePlayers`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Real types (`realTypes`), Many matches in one server (`manyMatches`), Hosted clients (`hostedClients`), Servers one already has (`existingServers`), Live from the laptop (`devLive`), Login by joining (`login`), Player bundles (`playerBundles`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`).
-- **Status:** waits on What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** waits on What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 
+- What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`): proposed: A pipeline with no hand in it: Renovate notices every version, with custom datasources for PaperMC's builds, Mojang's version manifest, Fabric's meta and Minestom's releases; one data file names the versions under test, and tests, docs and the CLI read it, never a version of their own; the type generator regenerates from the new jars and Mojang's data generator; runtimes call only public APIs (Paper's API, never the server's internals; Fabric's API with Mojang's official names), so most versions only regenerate; the version matrix runs the acceptances on each; the versions that pass become the supported versions in the runtime's release manifest; a bundle is checked against a new version by type-checking it against the new types; the edge reads only the handshake, which one version in a decade changed (the transfer intent)
 - What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`): open
 - How do games reach their platform? (`nativeApi`): Directly, through types generated from the platform's jars; one SDK per platform.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks. Files as Effect names its own: modules PascalCase in src, implementation camelCase in src/internal closed by exports, folders lowercase; a module's tests in test/, an Effect UI component's beside it by kind (.story, .scene, .play, .cases); each feature's acceptance in acceptance/<feature>.test.ts; nothing in the tree that no block places, and Layout checks all of it.
 
 ## Findings
 
+- The old tree names platform versions by hand in about a hundred places, mostly tests, docs and the CLI, and has no bot that notices new versions. (read in the old tree, git grep for 26.3 outside generated files, 2026-12-10)
 - Hytale's dedicated server runs on Java 25, loads Java plugins from its plugins folder and speaks QUIC over UDP. (https://support.hytale.com/hc/en-us/articles/45326769420827, 2026-12-10)
 
 ## Possibilities

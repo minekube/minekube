@@ -8,7 +8,7 @@ Our domains' entry program, which a domain needs only to route or to hold player
 - **May use only:** Velocity platform (`platformVelocity`) (`packages/platform/velocity`), Transfer (`transfer`) (`packages/minekube/src/Transfer.ts`), Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), Presence (`presence`) (`packages/minekube/src/Presence.ts`). Anything else is a change to the graph first.
 - **Used by:** Minekube's stack (`minekubeDeployment`).
 - **Serves:** Stay connected (`stayConnected`), Minekube as a service (`minekubeService`).
-- **Status:** waits on How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** waits on What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 

@@ -8,12 +8,17 @@ The runtime in the Minecraft client as a Fabric mod, the Minekube mod: loads the
 - **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`), Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
 - **Used by:** Client platform (`platformClient`).
 - **Serves:** Join by domain (`joinByDomain`), Client bundles (`clientBundles`), Hosted clients (`hostedClients`), Player bundles (`playerBundles`).
-- **Status:** waits on What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** waits on What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 
+- What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`): proposed: A pipeline with no hand in it: Renovate notices every version, with custom datasources for PaperMC's builds, Mojang's version manifest, Fabric's meta and Minestom's releases; one data file names the versions under test, and tests, docs and the CLI read it, never a version of their own; the type generator regenerates from the new jars and Mojang's data generator; runtimes call only public APIs (Paper's API, never the server's internals; Fabric's API with Mojang's official names), so most versions only regenerate; the version matrix runs the acceptances on each; the versions that pass become the supported versions in the runtime's release manifest; a bundle is checked against a new version by type-checking it against the new types; the edge reads only the handshake, which one version in a decade changed (the transfer intent)
 - What may the JVM side contain? (`mechanismOnly`): Mechanism only; features are bundles.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks. Files as Effect names its own: modules PascalCase in src, implementation camelCase in src/internal closed by exports, folders lowercase; a module's tests in test/, an Effect UI component's beside it by kind (.story, .scene, .play, .cases); each feature's acceptance in acceptance/<feature>.test.ts; nothing in the tree that no block places, and Layout checks all of it.
+
+## Findings
+
+- The old tree names platform versions by hand in about a hundred places, mostly tests, docs and the CLI, and has no bot that notices new versions. (read in the old tree, git grep for 26.3 outside generated files, 2026-12-10)
 
 ## Possibilities
 

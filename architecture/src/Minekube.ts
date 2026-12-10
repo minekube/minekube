@@ -117,6 +117,12 @@ export const minekube = Architecture.make({
       statement: "A thing is called by the technically correct, established term (domain, capability, iam, permissions), not one of ours.",
       source: "user 2026-12-09",
     },
+    updatesWithoutHands: {
+      _tag: "Principle",
+      title: "Updates without hands",
+      statement: "A new version of a platform, of Minecraft or of a dependency needs no work by hand unless its API broke: machines notice it, generate from it, build, test and release; a person only reads a type error or a red acceptance.",
+      source: "user 2026-12-10",
+    },
 
     // Layer 0: the primitives. Every deployment speaks them; they use nothing.
     key: { _tag: "Primitive", title: "Key", what: "An Ed25519 key is identity and address: of a server, edge, host, service or developer. The iroh EndpointId is its public half." },
@@ -864,6 +870,18 @@ export const minekube = Architecture.make({
       source: "user 2026-12-10",
     },
 
+    platformUpdates: {
+      _tag: "Decision",
+      question: "What happens when a platform, Minecraft or a dependency ships a new version?",
+      options: {
+        pipeline: { title: "A pipeline with no hand in it: Renovate notices every version, with custom datasources for PaperMC's builds, Mojang's version manifest, Fabric's meta and Minestom's releases; one data file names the versions under test, and tests, docs and the CLI read it, never a version of their own; the type generator regenerates from the new jars and Mojang's data generator; runtimes call only public APIs (Paper's API, never the server's internals; Fabric's API with Mojang's official names), so most versions only regenerate; the version matrix runs the acceptances on each; the versions that pass become the supported versions in the runtime's release manifest; a bundle is checked against a new version by type-checking it against the new types; the edge reads only the handshake, which one version in a decade changed (the transfer intent)" },
+        byHand: { title: "By hand per version, as the old tree", tradeoff: "The old tree names versions in about a hundred places, mostly tests, docs and the CLI, each changed by hand." },
+        dependabot: { title: "Dependabot", tradeoff: "No datasources for Mojang's, PaperMC's or Fabric's versions." },
+      },
+      selected: { option: "pipeline", why: "Proposed: every step that a version change touches is generated or tested, so a new version is a pull request that is green or names exactly what broke.", settled: false },
+      source: "user 2026-12-10",
+    },
+
     // Decisions still open.
     routerProtocol: {
       _tag: "Decision",
@@ -1011,6 +1029,7 @@ export const minekube = Architecture.make({
     keyFitsLabel: { _tag: "Finding", claim: "A z32 key is 52 characters and a DNS label may have 63, so a key is the first label of a CNAME or SRV target.", evidence: { _tag: "Documented", url: "https://www.rfc-editor.org/rfc/rfc1035" }, date: "2026-12-09" },
     atprotoHandles: { _tag: "Finding", claim: "atproto binds a handle to an identity by a _atproto TXT record or /.well-known, checked back from the identity: a standard for name to key without DNSSEC.", evidence: { _tag: "Documented", url: "https://atproto.com/specs/handle" }, date: "2026-12-09" },
     hytaleServer: { _tag: "Finding", claim: "Hytale's dedicated server runs on Java 25, loads Java plugins from its plugins folder and speaks QUIC over UDP.", evidence: { _tag: "Documented", url: "https://support.hytale.com/hc/en-us/articles/45326769420827" }, date: "2026-12-10" },
+    versionsScattered: { _tag: "Finding", claim: "The old tree names platform versions by hand in about a hundred places, mostly tests, docs and the CLI, and has no bot that notices new versions.", evidence: { _tag: "Read", where: "the old tree, git grep for 26.3 outside generated files" }, date: "2026-12-10" },
     spiffe: { _tag: "Finding", claim: "SPIFFE gives each workload a short-lived identity within a trust domain, issued by an agent on its node after the node itself was attested, and renewed while it runs.", evidence: { _tag: "Documented", url: "https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/" }, date: "2026-12-10" },
     effectOtlp: { _tag: "Finding", claim: "Effect 4.2.1 exports traces, metrics and logs by OTLP itself (effect/observability, no OpenTelemetry SDK), forwards browsers' exports (OtlpProxy), offers Prometheus metrics, and its RPC messages carry traceId and spanId.", evidence: { _tag: "Read", where: "effect 4.2.1, observability/ and rpc/RpcMessage.ts" }, date: "2026-12-10" },
     oldPreamble: { _tag: "Finding", claim: "The old relay wrote a preamble of its own (length, version, client address, host, network, the handshake bytes) under the ALPN minekube/play/0, which the connector parsed before passing bytes on.", evidence: { _tag: "Read", where: "the old tree, packages/connect/connect-wire/src/preamble.rs" }, date: "2026-12-10" },
@@ -1170,6 +1189,7 @@ export const minekube = Architecture.make({
     joinByDomain: ["hostAgent", "fabricRuntime"],
   },
   governs: {
+    platformUpdates: ["updatesWithoutHands", "typeGenerator", "runtimeCore", "paperRuntime", "minestomRuntime", "velocityRuntime", "fabricRuntime", "hostAgent", "examples"],
     telemetry: ["node", "rustCore", "jvmConnector", "runtimeCore", "core", "hostAgent"],
     streamPreamble: ["rustCore", "node", "jvmConnector"],
     instanceBoundary: ["hostAgent"],
@@ -1240,6 +1260,7 @@ export const minekube = Architecture.make({
   supports: {
     effectOtlp: ["telemetry"],
     spiffe: ["serverJoin"],
+    versionsScattered: ["platformUpdates"],
     hytaleServer: ["nativeApi"],
     oldPreamble: ["streamPreamble"],
     transferAfterLogin: ["edgeTerminates", "domainKeys", "routerProtocol"],
