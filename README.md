@@ -5,16 +5,16 @@
 # Minekube
 
 **The open way to build game platforms.**<br>
-Write Minecraft games in TypeScript against the server's real API, run them anywhere, and let players join by your domain.
+Build Minecraft servers, games and whole platforms that players join by your domain. Change them live, run them anywhere, and keep the plugins you already use.
 
-[What we stand for](#what-we-stand-for) · [The web, for games](#the-web-for-games) · [What you can build](#what-you-can-build) · [How a player gets in](#how-a-player-gets-in) · [Start small, outgrow us](#start-small-outgrow-us) · [Architecture](#an-architecture-you-can-run)
+[What we stand for](#what-we-stand-for) · [The web, for games](#the-web-for-games) · [What you can build](#what-you-can-build) · [How a player gets in](#how-a-player-gets-in) · [Start small, outgrow us](#start-small-outgrow-us) · [How you write it](#how-you-write-it) · [Architecture](#an-architecture-you-can-run)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-35efd0.svg)](LICENSE)
 
 </div>
 
 > [!NOTE]
-> Minekube is being rebuilt from [its architecture](#an-architecture-you-can-run), block by block. The previous tree ran games end to end and is what the rebuild learns from. The code below shows the shape the SDKs are taking.
+> Minekube is being rebuilt from [its architecture](#an-architecture-you-can-run), block by block, learning from the previous tree that ran games end to end.
 
 ## What we stand for
 
@@ -47,37 +47,12 @@ The web became the easiest place to build because of a few ideas: addresses anyo
 ## What you can build
 
 - **Server-side games** on Paper or Minestom: minigames, an SMP that grows a plugin at a time, a server with a hundred arenas.
-- **Servers as code:** a server's version, Java plugins, settings and lifecycle, with TypeScript and Effect as the fast, typed glue around them.
+- **Servers as code:** a server's version, Java plugins, settings and lifecycle, declared, reviewed and rolled out like any other code.
 - **Client mods that come with the server,** the way a page brings its scripts, and the player's own tools that come with the player.
 - **Routing and networks:** a router that only answers where a connection goes, a lobby that passes players on by transfer, or a Velocity proxy that holds them.
 - **Services** that other games call or subscribe to: friends, parties, matchmaking, storage, on a node or on Cloudflare Workers.
 - **Players that are programs:** test players in CI, bots and AI players, cameras that film a world for the browser.
 - **Hosts and whole platforms:** a host on your machine, your cluster or a provider's API, your own edges, or the entire stack.
-
-## Write a game
-
-```ts
-// A duel. Its world comes from an asset and is gone when the match ends: a match is
-// an Effect Scope. The API is Paper's own, typed from Paper's jar, with Paper's names.
-const duel = (a: Player, b: Player) =>
-  Effect.scoped(Effect.gen(function* () {
-    const world = yield* Paper.world("duel")
-    for (const player of [a, b]) player.teleport(world.getSpawnLocation())
-    const loser = yield* Paper.event(PlayerDeathEvent).pipe(
-      Stream.map((event) => event.getPlayer()),
-      Stream.filter((player) => player === a || player === b),
-      Stream.runHead,
-    )
-    // …
-  }))
-```
-
-Save the file, and the running server swaps the code. Nobody reconnects.
-
-- **The platform's API is the contract.** You call Paper, Minestom, Velocity and the Minecraft client directly, through types generated from their jars. There is no wrapper to learn and none to wait for.
-- **Everything is [Effect](https://effect.website).** Games, services, the CLI and hosts are Effect programs: typed errors, resources in scopes, a clock you can script in tests, and traces for free.
-- **Live, and never forced into a shape.** Bundles come and go in a running server like plugins. Matches start and end inside it. An SMP with twenty extensions and a 1v1 server with a hundred arenas are the same thing. Java plugins and servers you already have are welcome too.
-- **Tests without a server.** A game's rules are plain Effect code that runs in Bun with a scripted clock, and its stories replay what players did.
 
 ## How a player gets in
 
@@ -113,6 +88,33 @@ Every step uses the same keys, the same code and the same contracts. Moving up n
 | **Your own platform** | the whole stack, forked or as it is | nothing, and others still reach you by domain |
 
 Hosting is a role, not our program. Anyone can write a host on a provider's API and vouch for the servers it starts. How strongly instances are isolated (not at all, a container, gVisor, a microVM) is the host operator's choice, never ours.
+
+## How you write it
+
+The code is TypeScript with [Effect](https://effect.website), for the same reason the web runs on it: it is the glue between everything. Around your server and the Java plugins on it, the same code sets the server up, adds the game's rules, routes players and runs hosts, with types, tests and a reload in a moment. The code below shows the shape the SDKs are taking.
+
+```ts
+// A duel. Its world comes from an asset and is gone when the match ends: a match is
+// an Effect Scope. The API is Paper's own, typed from Paper's jar, with Paper's names.
+const duel = (a: Player, b: Player) =>
+  Effect.scoped(Effect.gen(function* () {
+    const world = yield* Paper.world("duel")
+    for (const player of [a, b]) player.teleport(world.getSpawnLocation())
+    const loser = yield* Paper.event(PlayerDeathEvent).pipe(
+      Stream.map((event) => event.getPlayer()),
+      Stream.filter((player) => player === a || player === b),
+      Stream.runHead,
+    )
+    // …
+  }))
+```
+
+Save the file, and the running server swaps the code. Nobody reconnects.
+
+- **The platform's API is the contract.** You call Paper, Minestom, Velocity and the Minecraft client directly, through types generated from their jars. There is no wrapper to learn and none to wait for.
+- **Everything is [Effect](https://effect.website).** Games, services, the CLI and hosts are Effect programs: typed errors, resources in scopes, a clock you can script in tests, and traces for free.
+- **Live, and never forced into a shape.** Bundles come and go in a running server like plugins. Matches start and end inside it. An SMP with twenty extensions and a 1v1 server with a hundred arenas are the same thing. Java plugins and servers you already have are welcome too.
+- **Tests without a server.** A game's rules are plain Effect code that runs in Bun with a scripted clock, and its stories replay what players did.
 
 ## The layers
 
