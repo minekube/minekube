@@ -16,6 +16,11 @@ GraalJS in the server: one context per bundle, load and swap on save, JS kept on
 - Which JavaScript engine runs bundles in a server? (`graalJs`): GraalJS on Oracle GraalVM.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 
+## Findings
+
+- The runtimes run on Oracle GraalVM 25.0.5; GraalVM Community gets isolates and sandbox limits only from 25.1. (read in mise.toml and the runtimes' Dockerfiles, 2026-12-09)
+- A 2023 benchmark found GraalJS 1.3 to 2.5 times slower than V8 in pure JavaScript. (https://github.com/caoccao/GraalJS-vs-Javet-vs-Nashorn, 2026-12-09)
+
 ## Modules
 
 - `Permissions.kt`: Permissions (`permissions`). A bundle's manifest names its permissions; the runtime gives its context only the Java methods they allow (GraalJS CONSTRAINED, allowlist generated). A scope 'for one player' is kept open for player bundles, which get a contract the domain offers instead of the platform's API.

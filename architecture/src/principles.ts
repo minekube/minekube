@@ -66,6 +66,17 @@ const openSelfHostable: Law = {
     }),
 };
 
+const workersStayPossible: Law = {
+  name: "workersStayPossible",
+  says: "A service package (a block at services/<name>) runs on Workers and on Bun.",
+  violations: (architecture) =>
+    Array.flatMap(architecture.entries, ({ id, node }) =>
+      node._tag === "Block" && Array.some(node.at ?? [], (path) => /^services\/[^/]+$/.test(path)) && !(Array.contains(node.runs, "workers") && Array.contains(node.runs, "bun"))
+        ? [{ law: "workersStayPossible", subject: id, detail: `runs on ${Array.join(node.runs, ", ")}` }]
+        : []
+    ),
+};
+
 export const principleLaws: PrincipleLaws<typeof minekube.nodes> = {
   primitivesNotPolicy,
   nativePlatformApi: "review",
@@ -79,4 +90,9 @@ export const principleLaws: PrincipleLaws<typeof minekube.nodes> = {
   openSelfHostable,
   networksAreDomains: "review",
   deleteSuperseded: "review",
+  standardsFirst: "review",
+  rustWhereFast: "review",
+  workersStayPossible,
+  fewerConcepts: "review",
+  establishedNames: "review",
 };

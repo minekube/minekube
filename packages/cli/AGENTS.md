@@ -8,7 +8,7 @@ The CLI: dev servers, hot reload, deploys; it calls services and nothing else.
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/cli`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** mk node (`node`) (`crates/node`), Alchemy config (`alchemy`) (`packages/alchemy`), Core (`core`) (`packages/minekube`), Releases (`release`) (`packages/minekube/src/Release.ts`), IAM (`iam`) (`services/iam`), Hosting (`hosting`) (`services/hosting`), Subdomains (`subdomains`) (`services/subdomains`). Anything else is a change to the graph first.
 - **Used by:** nothing.
-- **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Self-host the stack (`selfHost`).
+- **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`).
 - **Status:** buildable now.
 
 ## Decisions

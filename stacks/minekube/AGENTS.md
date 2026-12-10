@@ -18,6 +18,10 @@ Minekube's own instance (api.minekube.com, play.g.minekube.net, the hub), declar
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 - Is the Minekube API needed for things to run? (`apiOptional`): No: a join, a rollout, a right and federation need primitives only; api.minekube.com is our stack bundling the services we run, a convenience anyone may replace in part or whole.
 
+## Findings
+
+- Alchemy v2 beta.88 misses a change of configuration alone: Worker env read from Effect Config in init does not show in the plan; declared as props it does. (https://github.com/alchemy-run/alchemy/issues/1850, 2026-12-09)
+
 ## Modules
 
 - `entry`: Entry (`entry`). Our domains' entry program, which a domain needs only to route or to hold players: a Velocity proxy bundle the edge connects first, holding the capability to serve the domain (without one, the edge goes to a game server that holds it). It picks the server, moves players when one fails or drains, and sends them back where they came from; anyone writes their own.

@@ -8,7 +8,7 @@ What every runtime gives a bundle: Bundle, Mount, Jvm.attempt, Recording, Story 
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/sdk/runtime`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`). Anything else is a change to the graph first.
 - **Used by:** Paper platform (`platformPaper`), Minestom platform (`platformMinestom`), Velocity platform (`platformVelocity`), Client platform (`platformClient`), Lint rules (`lint`), mk (`cli`).
-- **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Hot reload (`hotReload`), Tests without a server (`storyTests`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Heavy work off the tick (`offTick`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Strict checks (`strictChecks`).
+- **Serves:** Paper games (`paperGames`), Minestom games (`minestomGames`), Proxy bundles (`proxyBundles`), Stay connected (`stayConnected`), Client bundles (`clientBundles`), Hot reload (`hotReload`), Tests without a server (`storyTests`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Features as subscriptions (`serviceBundles`), Heavy work off the tick (`offTick`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Strict checks (`strictChecks`).
 - **Status:** buildable now.
 
 ## Decisions
@@ -17,11 +17,17 @@ What every runtime gives a bundle: Bundle, Mount, Jvm.attempt, Recording, Story 
 - How is a game's logic written? (`effectUi`): As an effect/ui component: model, messages, update, Commands; a host-free logic half.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 
+## Findings
+
+- effect/ui cannot run a whole component in a worker; only Commands move. (read in effect 4.2.1, ui/, 2026-12-09)
+- Paper.event's toMessage runs synchronously in Paper's dispatch with the current model, and cancel: true cancels the event in the same tick. (read in old tree, the Paper SDK's event subscription, 2026-12-09)
+- All modules of effect/ui are unstable in Effect 4.2; UiRpc and UiHttpApi came in 4.2.1 as experimental. (read in effect 4.2.1, ui/, 2026-12-09)
+
 ## Modules
 
 - `Presence.ts`: Presence (`presence`). Who is where and what is joinable: a Schema and a gossip topic per domain; servers publish, anyone subscribes. No service.
 - `RpcIroh.ts`: RPC over iroh (`rpcIroh`). RpcClient and RpcServer protocols over an iroh connection with an ALPN per group: in GraalJS through the JVM connector, on Bun through the machine's node.
-- `Capability.ts`: Capabilities (`capabilities`). Issue, narrow and verify capabilities offline in TypeScript, on Bun and Workers, through biscuit-wasm instantiated by hand; a JVM asks its mk node instead.
+- `Capability.ts`: Capabilities (`capabilities`). Issue, narrow and verify capabilities offline in TypeScript, on Bun and Workers, through biscuit-wasm instantiated by hand; a JVM leaves it to its connector's Rust.
 - `Release.ts`: Releases (`release`). A release says a domain runs hash H, signed, and names the release before it: a chain, as git's. History is the chain in blobs; a rollback is a new release of an old hash. It names its providers: iroh keys or HTTPS URLs, as the BLAKE3 hash checks the bytes from anywhere.
-- `Transfer.ts`: Transfer (`transfer`). The cookie a transfer carries: a sealed capability whose third-party block, signed by the origin server's key through its mk node, names the player (checked against their login), where they came from, the way back, and the hashes of the player's own bundles, built and checked without a platform; a game stores it and transfers through its platform's own API.
+- `Transfer.ts`: Transfer (`transfer`). The cookie a transfer carries: a sealed capability whose third-party block, signed by the origin server's key in its connector's Rust, names the player (checked against their login), where they came from, the way back, and the hashes of the player's own bundles, built and checked without a platform; a game stores it and transfers through its platform's own API.
 <!-- /brief -->

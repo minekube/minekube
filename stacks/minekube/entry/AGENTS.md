@@ -15,4 +15,8 @@ Our domains' entry program, which a domain needs only to route or to hold player
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 - What is a network? (`networkIsDomain`): A domain: a name, its root key and what that key delegates, with an entry program that says who comes in. No Network type in the system.
 - Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`): Forward: the edge reads the handshake, routes, and passes encrypted bytes; a domain's entry program terminates and holds the player, and may forward them to servers of other domains that accept its signed forwarding
+
+## Findings
+
+- After login a Minecraft connection is encrypted between the client and the server that logged it in, so a forwarder cannot move the player. (https://minecraft.wiki/w/Java_Edition_protocol/Encryption, 2026-12-09)
 <!-- /brief -->

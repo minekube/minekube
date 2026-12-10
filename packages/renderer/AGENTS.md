@@ -15,4 +15,10 @@ Minecraft in the browser from Mojang's own assets.
 
 - How is a game's logic written? (`effectUi`): As an effect/ui component: model, messages, update, Commands; a host-free logic half.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
+
+## Findings
+
+- effect/ui cannot run a whole component in a worker; only Commands move. (read in effect 4.2.1, ui/, 2026-12-09)
+- Paper.event's toMessage runs synchronously in Paper's dispatch with the current model, and cancel: true cancels the event in the same tick. (read in old tree, the Paper SDK's event subscription, 2026-12-09)
+- All modules of effect/ui are unstable in Effect 4.2; UiRpc and UiHttpApi came in 4.2.1 as experimental. (read in effect 4.2.1, ui/, 2026-12-09)
 <!-- /brief -->

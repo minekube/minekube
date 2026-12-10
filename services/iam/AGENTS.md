@@ -8,7 +8,7 @@ Identity and access: who you are (a Minecraft login, an outside OIDC identity) a
 - **Origin:** reworked from the old tree at `3283cc0a`: `packages/platform/permissions`, `apps/platform/api/src/Accounts.ts`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), Mojang adapter (`mojangAdapter`) (`services/iam/src/Mojang.ts`), OIDC adapter (`oidcAdapter`) (`services/iam/src/Oidc.ts`), RPC over iroh (`rpcIroh`) (`packages/minekube/src/RpcIroh.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
 - **Used by:** Hub (`hub`), Dashboard (`dashboard`), mk (`cli`), Minekube's stack (`minekubeDeployment`).
-- **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
+- **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Login by joining (`login`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Hub (`hubFeature`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Status:** buildable now.
 
 ## Decisions
@@ -18,6 +18,18 @@ Identity and access: who you are (a Minecraft login, an outside OIDC identity) a
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 - How is trust expressed inside the system? (`statementsInside`): The connection proves who calls; capability tokens rooted in the domain's key say what they may, checked offline. Relationships (teams, roles) live only in access, which issues short-lived tokens; OIDC only as an adapter for foreign identities.
 - How do services talk, to each other and to the world? (`rpcInsideHttpOutside`): One RpcGroup per service, served by iroh beside a node or HTTPS/WebSocket on Workers; a service's address is iroh:<key> or https://…, and the caller picks the transport by it; who calls is proven by the connection or a signed request (RFC 9421), what they may by a capability, the same on both; an HttpApi only where a service wants curl and other languages.
+
+## Findings
+
+- Workers open TCP sockets but no UDP, so they cannot speak iroh; a browser reaches iroh only through a relay. (https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/, 2026-12-09)
+- Effect RPC serializes as JSON, NDJSON, SchemaBinary or JSON-RPC 2.0: with Effect's extensions for stream chunks, interrupts and pings, or strict for plain JSON-RPC peers without streams; OpenRpc.fromRpcGroup describes a group as an OpenRPC 1.3.2 document; HttpApi has no WebSockets. (read in effect 4.2.1, rpc/ and http-api/, 2026-12-09)
+- A hibernating Durable Object delivers socket messages to webSocketMessage handlers, not listeners, and needs acceptWebSocket, serializeAttachment and an auto response for pings; Effect's RPC client pings every 5 seconds. (https://developers.cloudflare.com/durable-objects/best-practices/websockets/, 2026-12-09)
+- @alchemy.run/domain's Verify explores within bounds (depth 2, lists of two, 200 walks of 12 commands): it missed a bug at size 8 and found it at size 2. (read in @alchemy.run/domain 2.0.0-beta.88, 2026-12-09)
+
+## Possibilities
+
+- Services on Cloudflare Workers: An operator deploys a service (friends, storage on R2, parties) on Workers that other domains call over HTTPS with signed requests.
+- Services that sleep for free: A hibernatable RPC server protocol for Durable Objects lets idle services sleep. Waits for: Costs that show a need, and Effect's ping and pong as fixed bytes.
 
 ## Modules
 

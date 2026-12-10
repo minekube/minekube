@@ -8,7 +8,7 @@ Starts servers and bundles on request, within the grants its owner signed, on a 
 - **Origin:** reworked from the old tree at `3283cc0a`: `packages/hosts/host`, `packages/hosts/kubernetes`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Key (`key`) (a primitive), Capability (`capability`) (a primitive), Bundle (`bundle`) (a primitive), mk node (`node`) (`crates/node`). Anything else is a change to the graph first.
 - **Used by:** FreeTier policy (`freeTier`), Hosting (`hosting`).
-- **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
+- **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Status:** buildable now.
 
 ## Decisions
@@ -18,4 +18,12 @@ Starts servers and bundles on request, within the grants its owner signed, on a 
 - Whose game servers does Minekube run? (`noUserServers`): No one's: servers run on hosts their developers own.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 - How does the non-game part of the stack ship? (`oneBinary`): One Rust binary per machine, mk node, owns the data path (edge, relay, blobs, gossip) and an endpoint per program, so each keeps its own key; control (host, services, CLI) is Effect on Bun, driving it over a local socket; blobs move between node and disk, programs see hashes and paths.
+
+## Findings
+
+- @number0/iroh is napi-rs built from iroh-ffi, needs Node 20.3, is untested on Bun and has no blobs, gossip or docs; its browser WASM build works through a relay only and is not on npm. (https://docs.iroh.computer/languages/javascript, 2026-12-09)
+
+## Possibilities
+
+- Machines that only run an edge: An edge machine needs the Rust binary alone, no Bun and no JVM.
 <!-- /brief -->

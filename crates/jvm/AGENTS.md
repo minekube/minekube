@@ -15,7 +15,12 @@ A game server's own iroh endpoint and key, loaded into its JVM as a native libra
 - How do two machines connect? (`iroh`): iroh: keys as addresses, QUIC, hole punching, relays as fallback.
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 
+## Possibilities
+
+- Share a dev server by iroh ticket: A developer hands someone a ticket and they join the dev server directly, no domain needed.
+- Browsers speak iroh: The relay-only WASM build of iroh lets a dashboard or web client reach nodes directly. Waits for: The build on npm.
+
 ## Modules
 
-- `rollout.rs`: Rollout (`rollout`). One way code reaches a server: follow the domain's signed releases on gossip, fetch the bundle by blobs, check its permissions, try it on one server, roll back on errors. Saving in dev, a deploy from CI and a service's update differ only in whose capability signed the release.
+- `rollout.rs`: Rollout (`rollout`). One way code reaches a server: follow the domain's signed releases on gossip, fetch the bundle by blobs, check its permissions, try it on one server for ten minutes without errors before all, roll back on errors and keep that release blocked until the next. Saving in dev, a deploy from CI and a service's update differ only in whose capability signed the release.
 <!-- /brief -->

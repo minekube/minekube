@@ -7,7 +7,7 @@ One Rust binary per machine is its only way in: the data path (edge, relay, doma
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/platform/relay`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Key (`key`) (a primitive), Connection (`connection`) (a primitive), Domain (`domain`) (a primitive), Edge (`edge`) (a primitive), Bundle (`bundle`) (a primitive), Rust core (`rustCore`) (`crates/minekube`), iroh-blobs (`blobs`) (the package `iroh-blobs`), iroh-gossip (`gossip`) (the package `iroh-gossip`). Anything else is a change to the graph first.
 - **Used by:** Host agent (`hostAgent`), mk (`cli`), Minekube's stack (`minekubeDeployment`), Storage (`storage`).
-- **Serves:** Join by name (`joinByName`), Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Live view and recordings (`liveView`), Self-host the stack (`selfHost`), Federation (`federation`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
+- **Serves:** Join by name (`joinByName`), Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), A free allowance (`freeHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Live view and recordings (`liveView`), Self-host the stack (`selfHost`), Federation (`federation`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
 - **Status:** buildable now.
 
 ## Decisions
@@ -17,5 +17,19 @@ One Rust binary per machine is its only way in: the data path (edge, relay, doma
 - How does the non-game part of the stack ship? (`oneBinary`): One Rust binary per machine, mk node, owns the data path (edge, relay, blobs, gossip) and an endpoint per program, so each keeps its own key; control (host, services, CLI) is Effect on Bun, driving it over a local socket; blobs move between node and disk, programs see hashes and paths.
 - How does an edge that serves any domain resist abuse? (`edgeAbuse`): Mechanism in the edge, policy by its operator: limits per client IP (taken from the PROXY protocol of trusted upstreams), server list pings answered from a short cache per domain, positive and negative DNS caching, and limits per domain from an edge grant, a capability the edge's operator signs and the node checks offline; a domain without one gets the operator's default. Volumetric attacks are stopped in front of the edge by its provider's protection. The edge is stateless and one image, so any number run anywhere.
 - Does the edge only forward bytes, or speak Minecraft itself? (`edgeTerminates`): Forward: the edge reads the handshake, routes, and passes encrypted bytes; a domain's entry program terminates and holds the player, and may forward them to servers of other domains that accept its signed forwarding
+
+## Findings
+
+- @number0/iroh is napi-rs built from iroh-ffi, needs Node 20.3, is untested on Bun and has no blobs, gossip or docs; its browser WASM build works through a relay only and is not on npm. (https://docs.iroh.computer/languages/javascript, 2026-12-09)
+- After login a Minecraft connection is encrypted between the client and the server that logged it in, so a forwarder cannot move the player. (https://minecraft.wiki/w/Java_Edition_protocol/Encryption, 2026-12-09)
+- Effect RPC serializes as JSON, NDJSON, SchemaBinary or JSON-RPC 2.0: with Effect's extensions for stream chunks, interrupts and pings, or strict for plain JSON-RPC peers without streams; OpenRpc.fromRpcGroup describes a group as an OpenRPC 1.3.2 document; HttpApi has no WebSockets. (read in effect 4.2.1, rpc/ and http-api/, 2026-12-09)
+
+## Possibilities
+
+- Edges at any provider: Anyone runs edges on Hetzner, fly.io, OVH or others behind their Minecraft DDoS protection; the DNS behind the key's name picks one by Geo-DNS or anycast. Waits for: A check per provider that it passes raw TCP and UDP.
+- Share a dev server by iroh ticket: A developer hands someone a ticket and they join the dev server directly, no domain needed.
+- Browsers speak iroh: The relay-only WASM build of iroh lets a dashboard or web client reach nodes directly. Waits for: The build on npm.
+- Resolve a domain from the browser: The dashboard resolves a domain to its key over DNS-over-HTTPS or a resolve endpoint, as atproto's resolveHandle.
+- Machines that only run an edge: An edge machine needs the Rust binary alone, no Bun and no JVM.
 <!-- /brief -->
 Notes for this folder, by hand.

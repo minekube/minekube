@@ -17,4 +17,17 @@ Each domain's tracker and anchor: keeps blobs available (pinning) while those wh
 - How is the tree laid out, and what is a package? (`treeLayout`): As Effect's repo and names: the core package minekube (as effect), a package per platform or outside dependency in a family folder named by it (packages/platform/paper is @minekube/platform-paper, as platform-bun), a module per concept as a PascalCase file, platform modules prefixed (PaperServer.ts, as BunHttpServer.ts); Rust in crates, Kotlin in runtimes, services as extensions in services, our own Alchemy stack (with our entry program, hub and site, and the one API it composes from the services it runs) in stacks.
 - How do services talk, to each other and to the world? (`rpcInsideHttpOutside`): One RpcGroup per service, served by iroh beside a node or HTTPS/WebSocket on Workers; a service's address is iroh:<key> or https://…, and the caller picks the transport by it; who calls is proven by the connection or a signed request (RFC 9421), what they may by a capability, the same on both; an HttpApi only where a service wants curl and other languages.
 - How do bundles travel and presence spread? (`blobsAndGossip`): iroh-blobs for data (BLAKE3, verified streaming, from the providers a release names) and iroh-gossip for signed messages (a topic per domain for releases, presence and block lists); storage is each domain's tracker and anchor, keeping blobs and the latest release and block list for whoever joins late.
+
+## Findings
+
+- An iroh-gossip message is at most 4096 bytes by default, configurable down to 512. (read in iroh-gossip, proto.rs and net.rs, 2026-12-09)
+- Workers open TCP sockets but no UDP, so they cannot speak iroh; a browser reaches iroh only through a relay. (https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/, 2026-12-09)
+- Effect RPC serializes as JSON, NDJSON, SchemaBinary or JSON-RPC 2.0: with Effect's extensions for stream chunks, interrupts and pings, or strict for plain JSON-RPC peers without streams; OpenRpc.fromRpcGroup describes a group as an OpenRPC 1.3.2 document; HttpApi has no WebSockets. (read in effect 4.2.1, rpc/ and http-api/, 2026-12-09)
+- A hibernating Durable Object delivers socket messages to webSocketMessage handlers, not listeners, and needs acceptWebSocket, serializeAttachment and an auto response for pings; Effect's RPC client pings every 5 seconds. (https://developers.cloudflare.com/durable-objects/best-practices/websockets/, 2026-12-09)
+
+## Possibilities
+
+- OCI Distribution API on storage: storage keeps a sha256 beside each BLAKE3 hash, a release is a manifest, a domain's latest a tag, signatures referrers and the capability the bearer token: oras pushes from CI and companies mirror bundles into their registries as further providers.
+- Services on Cloudflare Workers: An operator deploys a service (friends, storage on R2, parties) on Workers that other domains call over HTTPS with signed requests.
+- Services that sleep for free: A hibernatable RPC server protocol for Durable Objects lets idle services sleep. Waits for: Costs that show a need, and Effect's ping and pong as fixed bytes.
 <!-- /brief -->
