@@ -147,8 +147,8 @@ export const minekube = Architecture.make({
       _tag: "Block",
       layer: 1,
       title: "Rust core",
-      what: "What node and the JVM connector share: the edge's wire protocol (the Minecraft handshake, the stream preamble), domain resolution, capability checks.",
-      runs: ["rust"],
+      what: "What node, the JVM connector and TypeScript share: the edge's wire protocol (the Minecraft handshake, TLS's SNI, the stream preamble), domain resolution, and capabilities on biscuit-auth with our rules in one place (endpoint binding, the transfer block's player check, sealing, parse limits, never deciding on appended facts); the capability part also builds as WASM (wasm-bindgen, target web) for Bun and Workers.",
+      runs: ["rust", ts, "workers"],
       origin: { _tag: "Old", change: "rework", paths: ["packages/connect/connect-wire"] }, at: ["crates/minekube"],
     },
     rollout: {
@@ -246,7 +246,7 @@ export const minekube = Architecture.make({
     renderer: { _tag: "Block", layer: 2, title: "Renderer", what: "Minecraft in the browser from Mojang's own assets.", runs: ["browser"], origin: { _tag: "Old", change: "keep", paths: ["packages/sdk/view"] }, at: ["packages/renderer"] },
     presence: { _tag: "Block", layer: 2, title: "Presence", what: "Who is where and what is joinable: a Schema and a gossip topic per domain; servers publish, anyone subscribes. No service.", runs: [ts, "graaljs"], origin: { _tag: "New" }, at: ["packages/minekube/src/Presence.ts"] },
     httpIdentity: { _tag: "Block", layer: 2, title: "HTTP identity", what: "Who calls, on any path: a client middleware signs each request after RFC 9421 with the caller's key through a Signer (its node over node.sock, its connector in a JVM, WebCrypto on Workers) and carries its capability in Authorization; a server middleware verifies the signature and hands the authorizer endpoint(<signer>), so a token is worthless without its key. Services and callers otherwise use Effect's own HTTP and WebSocket protocols.", runs: [ts, "graaljs", "workers"], origin: { _tag: "New" }, at: ["packages/minekube/src/HttpSignature.ts"] },
-    capabilities: { _tag: "Block", layer: 2, title: "Capabilities", what: "Issue, narrow and verify capabilities offline in TypeScript, on Bun and Workers, through biscuit-wasm instantiated by hand; a JVM leaves it to its connector's Rust.", runs: [ts, "workers"], origin: { _tag: "New" }, at: ["packages/minekube/src/Capability.ts"] },
+    capabilities: { _tag: "Block", layer: 2, title: "Capabilities", what: "Issue, narrow and verify capabilities offline in TypeScript, on Bun and Workers: a small API (issue, attenuate, verify with facts and rules) over the Rust core's capability part built as WASM; a JVM leaves it to its connector's Rust.", runs: [ts, "workers"], origin: { _tag: "New" }, at: ["packages/minekube/src/Capability.ts"] },
     release: { _tag: "Block", layer: 2, title: "Releases", what: "A release says a domain runs hash H, signed, and names the release before it: a chain, as git's. History is the chain in blobs; a rollback is a new release of an old hash. It names its providers: iroh keys or HTTPS URLs, as the BLAKE3 hash checks the bytes from anywhere.", runs: [ts, "graaljs"], origin: { _tag: "Old", change: "rework", paths: ["apps/platform/api/src/Revisions.ts"] }, at: ["packages/minekube/src/Release.ts"] },
     oidcAdapter: {
       _tag: "Block",
@@ -556,14 +556,14 @@ export const minekube = Architecture.make({
       question: "Which token format carries a capability?",
       options: {
         ownFormat: { title: "A Schema statement of our own, chained and signed with Ed25519 over a canonical encoding", tradeoff: "Our own format where standards exist." },
-        biscuit: { title: "Biscuit: Ed25519 (an iroh secret key is a Biscuit key), Datalog rules, narrowed offline by the holder, revocation ids per block; what another party vouches for (a server's transfer, a player's social service) is a third-party block signed by its key and trusted only where a rule names that key; a transfer block carries check if player(uuid) and the cookie is sealed; decisions never read appended facts (no query_all); limits on parsing (size, blocks), not on time.", tradeoff: "Release candidates (biscuit-auth 7.0.0-rc.1, biscuit-wasm 0.7.0-rc.1); the WASM package loads in Bun and Workers only when instantiated by hand, and cannot read a third-party block from bytes." },
+        biscuit: { title: "Biscuit: Ed25519 (an iroh secret key is a Biscuit key), Datalog rules, narrowed offline by the holder, revocation ids per block; what another party vouches for (a server's transfer, a player's social service) is a third-party block signed by its key and trusted only where a rule names that key; a transfer block carries check if player(uuid) and the cookie is sealed; decisions never read appended facts (no query_all); limits on parsing (size, blocks), not on time.", tradeoff: "Release candidates (biscuit-auth 7.0.0-rc.1). biscuit-wasm loads in Bun and Workers only when instantiated by hand and cannot read a third-party block from bytes, so TypeScript uses the Rust core's own WASM build instead." },
         jwt: { title: "JWT with EdDSA and key issuers, one hop", tradeoff: "No standard chains or narrowing; a chain format would be ours." },
         ucan: { title: "UCAN 1.0", tradeoff: "Still a release candidate since 2024; DAG-CBOR and varsig; no JVM library." },
         macaroons: { title: "Macaroons", tradeoff: "HMAC: only who holds the secret can check, so no offline check across domains." },
         rcan: { title: "rcan, n0's own (iroh-services)", tradeoff: "Rust only; postcard and Rust enums as rights, so a TypeScript or JVM checker would be a port; no rule language." },
       },
       selected: { option: "biscuit", why: "Spike 2026-12-10: the whole model (domain root, expiry, endpoint binding, transfer, social vouch, revocation) holds in Rust (0.2 ms for four blocks), Bun (0.5 ms) and workerd (0.55 ms, 892 KB gzip), tokens interoperate in every direction, five blocks are 2611 base64url characters against the cookie's 5120; the JVM needs none in JavaScript: a server's connector holds its iroh key and signs a transfer in Rust.", settled: true },
-      revisitWhen: "Stable releases of biscuit-auth 7 and biscuit-wasm 0.7 replace the release candidates, and the WASM package loads without the hand-made instantiation.",
+      revisitWhen: "A stable biscuit-auth 7 replaces the release candidate.",
       source: "user 2026-12-10",
     },
     networkIsDomain: {
@@ -885,7 +885,7 @@ export const minekube = Architecture.make({
   },
 
   uses: {
-    core: ["bundle"],
+    core: ["bundle", "rustCore"],
     platformJvm: ["runtimeCore", "jvmConnector"],
     node: ["key", "connection", "domain", "edge", "bundle", "rustCore", "blobs", "gossip"],
     jvmConnector: ["key", "connection", "rustCore", "blobs", "gossip"],
@@ -903,7 +903,7 @@ export const minekube = Architecture.make({
     platformClient: ["core", "platformJvm", "fabricRuntime", "platformTypes"],
     platformTypes: ["typeGenerator"],
     httpIdentity: ["key", "capabilities"],
-    capabilities: ["capability", "key"],
+    capabilities: ["capability", "key", "rustCore"],
     oidcAdapter: ["capabilities"],
     mojangAdapter: ["capabilities"],
     transfer: ["capabilities"],
