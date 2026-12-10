@@ -8,7 +8,7 @@ The runtime as a Paper plugin, the Minekube plugin: installed on any server one 
 - **May use only:** Runtime core (`runtimeCore`) (`runtimes/core`), JVM connector (`jvmConnector`) (`crates/jvm`), Type generator (`typeGenerator`) (`runtimes/typegen`). Anything else is a change to the graph first.
 - **Used by:** Paper platform (`platformPaper`).
 - **Serves:** Join by domain (`joinByDomain`), Paper games (`paperGames`), Many matches in one server (`manyMatches`), Servers one already has (`existingServers`), Docs and examples (`docs`).
-- **Status:** waits on How does a server without a host agent (a bought one, any image) become its domain's? (`serverJoin`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`), What does the edge write on a stream before the player's bytes? (`streamPreamble`).
+- **Status:** waits on How does a server without a host agent (a bought one, any image) become its domain's? (`serverJoin`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 

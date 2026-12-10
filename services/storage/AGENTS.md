@@ -9,7 +9,7 @@ Each domain's tracker and anchor: keeps blobs available (pinning) while those wh
 - **May use only:** iroh-blobs (`blobs`) (the package `iroh-blobs`), iroh-gossip (`gossip`) (the package `iroh-gossip`), mk node (`node`) (`crates/node`), Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), HTTP identity (`httpIdentity`) (`packages/minekube/src/HttpSignature.ts`). Anything else is a change to the graph first.
 - **Used by:** Dashboard (`dashboard`), Minekube's stack (`minekubeDeployment`).
 - **Serves:** Deploy (`deploy`), Live view and recordings (`liveView`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
-- **Status:** waits on How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), What does the edge write on a stream before the player's bytes? (`streamPreamble`).
+- **Status:** waits on How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`).
 
 ## Decisions
 
