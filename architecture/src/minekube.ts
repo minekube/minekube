@@ -708,11 +708,14 @@ export const minekube = Architecture.make({
       _tag: "Decision",
       question: "How fine are a bundle's rights?",
       options: {
-        groups: { title: "Coarse groups (players, world, commands)" },
-        perClass: { title: "Per class" },
-        perMethod: { title: "Per method" },
+        groups: { title: "Coarse groups (players, world, commands)", tradeoff: "players holds kick and ban as much as getName." },
+        perClass: { title: "Per class", tradeoff: "Player holds sendMessage and kick: too fine for people, too coarse for safety." },
+        perMethod: { title: "Per method", tradeoff: "Thousands of methods no operator understands." },
+        named: { title: "About fifteen named rights split by reading and writing (players.read, players.message, players.manage, chat.read, world.read, world.write, commands, scheduler; for clients hud, chat.read, input), enforced per method: the type generator maps every method and event of a jar to one right by rules that are data (package or class, getters read, overrides per method), and an unmapped method is denied; names stay across Minecraft versions, the mapping is generated per jar." },
       },
-      source: "proposal 2026-12-09",
+      selected: { option: "named", why: "People decide coarsely, the machine enforces finely, as browser extensions, Android and Deno do; failing closed, a new Paper version never widens rights unseen.", settled: false },
+      revisitWhen: "The GraalJS sandbox spike confirms an allowlist per method under CONSTRAINED and measures its size and build time.",
+      source: "user 2026-12-10",
     },
     edgeAbuse: {
       _tag: "Decision",
