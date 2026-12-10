@@ -9,7 +9,7 @@ The CLI: dev servers, hot reload, deploys; it calls services and nothing else.
 - **May use only:** mk node (`node`) (`crates/node`), Alchemy config (`alchemy`) (`packages/alchemy`), Core (`core`) (`packages/minekube`), Releases (`release`) (`packages/minekube/src/Release.ts`), Host agent (`hostAgent`) (`packages/host`). Anything else is a change to the graph first.
 - **Used by:** nothing.
 - **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Coding agents build it (`codingAgents`).
-- **Status:** waits on How does a stack name a bundle and its entries (main, bootstrap), instead of paths as strings? (`bundleEntries`), What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`), What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Status:** waits on How does an agent outside every network (on Cloudflare Workers, a laptop, behind a chat in the game) reach hosts, servers and services, and what may it do there? (`agentReach`), How does a stack name a bundle and its entries (main, bootstrap), instead of paths as strings? (`bundleEntries`), What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`), What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 
@@ -27,6 +27,7 @@ The CLI: dev servers, hot reload, deploys; it calls services and nothing else.
 
 ## Possibilities
 
+- Workspaces as instances: A host starts a workspace as it starts a server: Bun with a project in its own isolation, so an agent without a shell, on Workers, type-checks, tests and builds bundles there.
 - Hosts on providers' APIs: Anyone writes a host on a server provider's API (renting, starting and stopping servers there, as Nitrado's NitrAPI offers) that vouches for the servers it starts, so a domain's servers run at any provider without our host agent.
 - Traces while developing: mk dev shows a game's traces and the connection records locally, with the same OTLP the operators use.
 - Players by code: Hosted clients play as bots or AI players, driven by client bundles.

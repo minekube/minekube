@@ -133,6 +133,7 @@ More and more game code is written with agents. Minekube is built so an agent ca
 - **Nothing is hidden from it.** With Effect, every error, every dependency and every resource shows in the types, so an agent knows what can fail and what code needs before it runs it. Strict lint rules hold its code to the standard ours is held to.
 - **It checks its work in seconds.** Rules run as tests without a server, saving reloads the running server in a moment, and a hosted Minecraft client lets it play what it built.
 - **It sees what happens.** Every message and state, live or recorded, and the traces from edge to bundle are open to it over MCP.
+- **It can run what it built.** An agent anywhere, even on Cloudflare Workers, is a caller like `mk`: its own key, only the rights you gave it, no node to run. It starts servers and networks, reads logs, changes files inside an instance and releases bundles, over MCP or as code, and every call is signed and traced.
 - **It knows where it is.** A new project comes with a skill and the MCP setup for agents. In this repository, every folder carries a brief, and the architecture graph names the next step.
 
 ## How you write it
@@ -169,7 +170,7 @@ Save the file, and the running server swaps the code. Nobody reconnects.
 
 Each layer builds only on those below it. Everything above the primitives is optional, and everything at the top is anyone's.
 
-<p align="center"><img src=".github/assets/layers.svg" width="860" alt="Five layers. 4 Deployments: your stack, Minekube's stack, examples. 3 Services: iam, hosting, subdomains, storage, parties, the mk CLI and dashboard. 2 SDKs: the minekube core, one package per platform, generated types, Alchemy resources. 1 Data path and runtimes: mk node in Rust, the GraalJS runtimes, the host agent, rollout. 0 Primitives: key, connection, domain, capability, edge, bundle."></p>
+<p align="center"><img src=".github/assets/layers.svg" width="860" alt="Five layers. 4 Deployments: your stack, Minekube's stack with its dashboard, examples. 3 Services: iam, hosting, subdomains, storage, parties, the mk CLI and MCP tools. 2 SDKs: the minekube core, one package per platform, generated types, Alchemy resources. 1 Data path and runtimes: mk node in Rust, the GraalJS runtimes, the host agent, rollout. 0 Primitives: key, connection, domain, capability, edge, bundle."></p>
 
 Only the edge's handshake reader, the runtimes and the platform packages know Minecraft, and Minecraft is where we start, not a limit. Another game is another reader, runtime and platform package on the same layers. Everything also shows up in OpenTelemetry, in your own collector: one trace per player session, every round linked to its players, and bytes counted per domain.
 

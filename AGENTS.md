@@ -46,8 +46,8 @@ examples/                        Examples · examples (4)
 packages/
   alchemy/                       Alchemy config · @minekube/alchemy · alchemy (2)
   cli/                           mk · @minekube/cli · cli (3)
-  dashboard/                     Dashboard · @minekube/dashboard · dashboard (3)
   host/                          Host agent · @minekube/host · hostAgent (1)
+  mcp/                           Agent tools · @minekube/mcp · agentTools (3)
   minekube/                      Core · minekube · core (2)
     src/
       Capability.ts              Capabilities · capabilities (2)
@@ -97,6 +97,7 @@ services/
   subdomains/                    Subdomains · @minekube/subdomains · subdomains (3)
 stacks/
   minekube/                      Minekube's stack · minekubeDeployment (4)
+    dashboard/                   Dashboard · dashboard (4)
     entry/                       Entry · entry (4)
     hub/                         Hub · hub (4)
     website/                     minekube.com · website (4)

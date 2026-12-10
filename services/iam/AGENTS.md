@@ -7,8 +7,8 @@ Identity and access: who you are (a Minecraft login, an outside OIDC identity) a
 - **Layer:** 3, services and clients. Runs on bun, workers. A policy, not a mechanism.
 - **Origin:** reworked from the old tree at `3283cc0a`: `packages/platform/permissions`, `apps/platform/api/src/Accounts.ts`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), Mojang adapter (`mojangAdapter`) (`services/iam/src/Mojang.ts`), OIDC adapter (`oidcAdapter`) (`services/iam/src/Oidc.ts`), HTTP identity (`httpIdentity`) (`packages/minekube/src/HttpSignature.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
-- **Used by:** Hub (`hub`), Dashboard (`dashboard`), Minekube's stack (`minekubeDeployment`).
-- **Serves:** Access (`access`), Login by joining (`login`), Features as subscriptions (`serviceBundles`), Hub (`hubFeature`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
+- **Used by:** Hub (`hub`), Dashboard (`dashboard`), Agent tools (`agentTools`), Minekube's stack (`minekubeDeployment`).
+- **Serves:** Access (`access`), Login by joining (`login`), Features as subscriptions (`serviceBundles`), Hub (`hubFeature`), Dashboard (`dashboardFeature`), Agents run servers (`agentOperators`), Minekube as a service (`minekubeService`).
 - **Status:** buildable now.
 
 ## Decisions

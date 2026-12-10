@@ -7,9 +7,9 @@ Which host runs which instance, by the grants hosts signed.
 - **Layer:** 3, services and clients. Runs on workers, bun.
 - **Origin:** reworked from the old tree at `3283cc0a`: `apps/platform/api/src/Instances.ts`, `apps/platform/api/src/Managed.ts`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Host agent (`hostAgent`) (`packages/host`), Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), HTTP identity (`httpIdentity`) (`packages/minekube/src/HttpSignature.ts`), Durable state (@alchemy.run/domain) (`durableStore`) (the package `@alchemy.run/domain`). Anything else is a change to the graph first.
-- **Used by:** Dashboard (`dashboard`), Minekube's stack (`minekubeDeployment`).
-- **Serves:** Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`).
-- **Status:** waits on What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`), What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
+- **Used by:** Dashboard (`dashboard`), Agent tools (`agentTools`), Minekube's stack (`minekubeDeployment`).
+- **Serves:** Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Agents run servers (`agentOperators`), Minekube as a service (`minekubeService`).
+- **Status:** waits on How does an agent outside every network (on Cloudflare Workers, a laptop, behind a chat in the game) reach hosts, servers and services, and what may it do there? (`agentReach`), What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`), What happens when a platform, Minecraft or a dependency ships a new version? (`platformUpdates`), How does a router without a proxy work: what it sees, what it answers, and who carries the bytes? (`routerProtocol`), What does an operator's setup program see and write, and how is it named in a stack? (`setupApi`).
 
 ## Decisions
 

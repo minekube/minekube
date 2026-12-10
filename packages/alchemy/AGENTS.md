@@ -7,8 +7,8 @@ The config surface: games, domains, hosts and grants as Alchemy resources, read 
 - **Layer:** 2, libraries. Runs on bun.
 - **Origin:** taken as it is from the old tree at `3283cc0a`: `packages/sdk/alchemy`. Read it with `git show 3283cc0a:<path>`; bring back only what is still ideal.
 - **May use only:** Capabilities (`capabilities`) (`packages/minekube/src/Capability.ts`), Bundle (`bundle`) (a primitive), Domain (`domain`) (a primitive). Anything else is a change to the graph first.
-- **Used by:** mk (`cli`), Minekube's stack (`minekubeDeployment`), Examples (`examples`).
-- **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Coding agents build it (`codingAgents`).
+- **Used by:** Dashboard (`dashboard`), mk (`cli`), Minekube's stack (`minekubeDeployment`), Examples (`examples`).
+- **Serves:** Hot reload (`hotReload`), Live from the laptop (`devLive`), Deploy (`deploy`), Hosting on one's own (`ownHosting`), Access (`access`), Features as subscriptions (`serviceBundles`), Self-host the stack (`selfHost`), Dashboard (`dashboardFeature`), Minekube as a service (`minekubeService`), Docs and examples (`docs`), Coding agents build it (`codingAgents`).
 - **Status:** waits on How does a stack name a bundle and its entries (main, bootstrap), instead of paths as strings? (`bundleEntries`), What is a grant, who declares it, and what does it limit? (`grantShape`), What does an instance ask of its host (memory, CPU, storage), and how does its state outlive it? (`instanceResources`).
 
 ## Decisions
