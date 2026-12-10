@@ -7,7 +7,7 @@
 **The open way to build game platforms.**<br>
 Build Minecraft servers, games and whole platforms that players join by your domain. Change them live, run them anywhere, and keep the plugins you already use.
 
-[What we stand for](#what-we-stand-for) · [The web, for games](#the-web-for-games) · [What you can build](#what-you-can-build) · [How a player gets in](#how-a-player-gets-in) · [Start small, outgrow us](#start-small-outgrow-us) · [Coding agents](#made-for-coding-agents) · [How you write it](#how-you-write-it) · [Architecture](#an-architecture-you-can-run)
+[What we stand for](#what-we-stand-for) · [The web, for games](#the-web-for-games) · [What you can build](#what-you-can-build) · [How a player gets in](#how-a-player-gets-in) · [Security](#secure-by-design) · [Start small, outgrow us](#start-small-outgrow-us) · [Coding agents](#made-for-coding-agents) · [How you write it](#how-you-write-it) · [Architecture](#an-architecture-you-can-run)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-35efd0.svg)](LICENSE)
 
@@ -71,9 +71,29 @@ flowchart LR
 ```
 
 1. **Your domain holds your key.** One DNS record points at an edge, and your domain's key is the first label of the target. Whoever owns the domain owns the game, and a forgotten record cannot be taken over.
-2. **The edge only forwards.** It reads the hostname from Minecraft's first packet and passes the still-encrypted bytes over [iroh](https://iroh.computer) to your server. Because no edge sees what players type, any edge can serve any domain: Minekube's, someone else's, or your own. DNS decides.
+2. **The edge only forwards.** It reads the hostname from Minecraft's first packet and passes every byte on unread over [iroh](https://iroh.computer) to your server. Because no edge sees what players type, any edge can serve any domain: Minekube's, someone else's, or your own. DNS decides.
 3. **Your server proves it may serve.** Its key carries a chain anyone can check: your domain delegated to a host, and the host vouched for the server it started. Nobody approves servers one by one, and a stolen server key is worth minutes.
 4. **Routing is yours.** A router answers where a connection goes and never carries a byte. Any server can pass a player on with Minecraft's own transfer, and a proxy can hold players across switches. Pick what fits.
+
+## Secure by design
+
+Security is not a layer on top. It follows from how the parts are built.
+
+- **Keys, not passwords.** Every server, host, edge, service and developer has its own Ed25519 key, made where it is used and never sent anywhere. There are no shared secrets (a proxy proves itself with a capability, not Velocity's forwarding secret) and no long-lived tokens.
+- **Capabilities, not accounts.** Permission is a signed token: your domain's key grants exactly what it means to, anyone can narrow it further offline, and anyone can check it without asking a server. Working tokens live for minutes and are bound to the key that holds them.
+- **Encrypted on every hop.** In online mode, Minecraft's own encryption runs from the player's client to your server, and edges only pass it through. Between edge and server every byte travels in iroh's QUIC, encrypted and authenticated by keys. Calls between services are TLS to the service itself, with every request signed (RFC 9421).
+- **Boundaries that hold whatever the code does.** Bundles you did not choose yourself run sandboxed, with only the methods their permissions allow and a watchdog over their time. Instances run in the isolation class their host picks, from a container to a microVM.
+- **Private by default.** Edges never see what players type. Telemetry goes to your own collector, never to Minekube, and it records a client's network, never its full address.
+
+| If… | then… |
+|---|---|
+| someone watches an edge | they see a hostname; the game itself goes on unread |
+| a DNS record is forgotten | it names your key, so nobody else can serve under it |
+| a server's key is stolen | it is worthless within minutes, because its host stops vouching for it |
+| a host is compromised | your domain takes its delegation back with a signed block list |
+| a bundle you subscribed to wants more | it gets nothing until you agree to the new permissions |
+| a release is broken | it runs on one server first and rolls back on errors, blocked until the next |
+| someone floods an edge | limits per address and per domain stop it, set by whoever runs that edge |
 
 ## Start small, outgrow us
 
