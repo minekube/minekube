@@ -67,6 +67,34 @@ it.effect("a learning test waiting in evidence moves once a block it supports is
     expect(front(tree({ built: ["runtime"], specified: ["play"], waiting: ["pinned"] }))).toEqual(["build service 1", "move pinned 0"]);
   }));
 
+it.effect("a milestone scopes the work to what it includes, and an unsettled decision in scope comes first", () =>
+  Effect.sync(() => {
+    const open = Architecture.make({
+      oldTree: "test",
+      nodes: {
+        key: { _tag: "Primitive", title: "Key", what: "w" },
+        runtime: { _tag: "Block", layer: 1, title: "Runtime", what: "w", runs: ["jvm"], origin: { _tag: "New" }, at: ["runtimes/runtime"] },
+        later: { _tag: "Block", layer: 3, title: "Later", what: "w", runs: ["bun"], origin: { _tag: "New" }, at: ["services/later"] },
+        play: { _tag: "Feature", title: "Play", story: "s" },
+        chat: { _tag: "Feature", title: "Chat", story: "s" },
+        first: { _tag: "Milestone", title: "First", story: "s" },
+        choice: { _tag: "Decision", question: "q", options, source: "test" },
+        laterChoice: { _tag: "Decision", question: "q", options, source: "test" },
+      },
+      uses: { runtime: ["key"], later: ["runtime"] },
+      realizes: { play: ["runtime"], chat: ["later"] },
+      includes: { first: ["play"] },
+      governs: { choice: ["runtime"], laterChoice: ["later"] },
+      triggers: {},
+      becomes: {},
+      conflicts: [],
+      supports: {},
+      enabledBy: {},
+    });
+    const steps = Array.map(Work.next(open, tree({}), Option.some("first")), (step) => `${step.kind} ${step.id}`);
+    expect(steps).toEqual(["decide choice", "build runtime"]);
+  }));
+
 it.effect("a retired concept whose paths remain is to delete", () =>
   Effect.sync(() => {
     expect(front(tree({ built: ["runtime", "service"], specified: ["play"], accepted: ["play"], documented: ["play"], lingering: ["old"] }))).toEqual(["delete old 0"]);
